@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "intentguard.roam",
+	"version": "0.1.0",
+	"title": "Intent Guard",
+	"description": "Checks tool calls against the user's intent before they run. Uses a configured classifier to block destructive overreach and shows recent decisions in the session.",
+	"icon": "policy",
+	"requires": ["pi.harness", "pi.providers", "pi.sessions", "pi.transcript"]
+}

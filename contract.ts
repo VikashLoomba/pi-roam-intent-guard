@@ -1,0 +1,143 @@
+import {
+	admin,
+	arr,
+	bool,
+	int,
+	method,
+	nul,
+	num,
+	obj,
+	oneOf,
+	opt,
+	Server,
+	Session,
+	SessionId,
+	type Static,
+	str,
+	union,
+	viewer,
+	WorkspaceId,
+} from "@earendil-works/pi-roam/v1";
+import { ModelId, ProviderId, TypedProviderRows } from "@earendil-works/pi-roam/v1/providers";
+import { messages } from "./messages.ts";
+import { intentGuardPlugin as plugin } from "./plugin.ts";
+
+const Mode = oneOf("enforce", "observe");
+export const Policy = obj({ provider: ProviderId, model: ModelId, mode: Mode, restrictions: str({ max: 1_000 }) });
+export type Policy = Static<typeof Policy>;
+
+// Only a human admin may choose where sensitive context is sent. No model until one is chosen.
+export const Guard = plugin.thing("guard", {
+	version: 1,
+	make: { for: "people", atLeast: admin },
+	placeAtLeast: admin,
+	override: true,
+	input: Policy,
+	state: { policy: Policy },
+	methods: { configure: method(obj({ expected: Policy, policy: Policy })) },
+	ticks: {
+		read: { label: messages.message("read"), gives: ["policy"], atLeast: viewer },
+		edit: { label: messages.message("edit"), gives: ["read", "configure"], atLeast: admin, for: "people" },
+	},
+});
+
+/** SessionModels.typed is worker/server-only. Only expose the classifier menu, not model definitions or credentials. */
+export const Classifiers = plugin.remote("classifiers", {
+	version: 1,
+	params: { workspace: WorkspaceId },
+	hostAddress: () => Server(),
+	admission: obj({}),
+	state: {},
+	methods: { list: method(obj({}), arr(TypedProviderRows)) },
+});
+
+const Scores = obj({
+	readOnly: num(),
+	loss: num(),
+	external: num(),
+	security: num(),
+	beyond: num(),
+	conflict: num(),
+	overreach: num(),
+	drift: num(),
+	block: num(),
+});
+const Stage = oneOf("impact", "purpose", "scope", "drift", "final");
+export type Stage = Static<typeof Stage>;
+const Excerpt = obj({
+	kind: oneOf(
+		"previousPerson",
+		"previousAssistant",
+		"person",
+		"delegation",
+		"other",
+		"assistant",
+		"thinking",
+		"recentTool",
+		"parentTool",
+		"nestedTool",
+	),
+	text: str(),
+	source: opt(str()),
+	status: opt(str()),
+});
+export type Excerpt = Static<typeof Excerpt>;
+
+// One copy of each redacted excerpt per decision. Each dispatch refers to the ones it actually used.
+export const Trace = obj({
+	id: str(),
+	fragments: int(),
+	excerpts: arr(Excerpt),
+	requests: arr(obj({ stage: Stage, fragment: int(), excerpts: arr(int()) })),
+});
+export type Trace = Static<typeof Trace>;
+
+const Decision = obj({
+	sequence: int(),
+	traceId: opt(str()),
+	at: int(),
+	ms: int(),
+	tool: str(),
+	nested: bool(),
+	mode: Mode,
+	model: str(),
+	reason: oneOf(
+		"pass",
+		"conflict",
+		"loss",
+		"security",
+		"external",
+		"drift",
+		"overreach",
+		"timeout",
+		"unavailable",
+		"oversize",
+		"invalid",
+		"changed",
+	),
+	scores: opt(Scores),
+	checks: int(),
+});
+export type Decision = Static<typeof Decision>;
+
+// A worker-local ring. No text, arguments, tool results or raw errors in the feed.
+export const Feed = obj({ active: opt(obj({ mode: Mode, model: str() })), pending: int(), recent: arr(Decision) });
+export type Feed = Static<typeof Feed>;
+export const Monitor = plugin.remote("monitor", {
+	version: 2,
+	params: { session: SessionId },
+	hostAddress: ({ session }) => Session({ session }),
+	admission: obj({}),
+	state: { feed: Feed },
+	ticks: { read: { gives: ["feed"] } },
+});
+
+// Held only while its decision is open. Session Read, just like the transcript itself.
+export const ChatReview = plugin.remote("chat-review", {
+	version: 1,
+	params: { session: SessionId, id: str({ min: 1, max: 64 }) },
+	hostAddress: ({ session }) => Session({ session }),
+	admission: obj({}),
+	state: { trace: union([Trace, nul()]) },
+	ticks: { read: { gives: ["trace"] } },
+});

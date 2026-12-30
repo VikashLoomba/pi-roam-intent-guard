@@ -1,0 +1,100 @@
+import type { SessionId } from "@earendil-works/pi-roam/v1";
+import { ErrorLine, NotAvailable, PickRow, RowList, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { useState } from "react";
+import { ChatReview, type Excerpt, type Stage, type Trace } from "./contract.ts";
+import { messages } from "./messages.ts";
+import styles from "./panel.module.css";
+
+const READ = ["trace"] as const;
+
+/** Mount only for an expanded row. The ordinary monitor subscription carries no chat. */
+export function DecisionChat({ session, id }: { session: SessionId; id: string }) {
+	const { t } = useMessages(messages);
+	const hold = useHeld(ChatReview, { session, id }, READ);
+	switch (hold.kind) {
+		case "loading":
+			return <p>{t("loading")}</p>;
+		case "failed":
+			return <ErrorLine text={hold.error} />;
+		case "unavailable":
+			return <NotAvailable />;
+		case "ready": {
+			const { trace } = hold.held.data;
+			return trace ? <Requests key={trace.id} trace={trace} /> : <p>{t("traceMissing")}</p>;
+		}
+	}
+}
+
+const STAGES = {
+	impact: "stageImpact",
+	purpose: "stagePurpose",
+	scope: "stageScope",
+	drift: "stageDrift",
+	final: "stageFinal",
+} as const satisfies Record<Stage, string>;
+
+function Requests({ trace }: { trace: Trace }) {
+	const { t } = useMessages(messages);
+	// Start with the contextual final review, or the latest dispatch if a check failed.
+	const [index, setIndex] = useState(trace.requests.length - 1);
+	const selected = trace.requests[index];
+	if (!selected) return <p>{t("notSent")}</p>;
+	const options = trace.requests.map(({ stage, fragment }, i) => ({
+		value: String(i),
+		label: `${i + 1}. ${t(STAGES[stage])}${trace.fragments > 1 ? ` · ${t("fragment", fragment, trace.fragments)}` : ""}`,
+	}));
+	return (
+		<>
+			<RowList>
+				<PickRow
+					label={t("request")}
+					value={String(index)}
+					options={options}
+					onPick={(id) => setIndex(Number(id))}
+				/>
+			</RowList>
+			{selected.excerpts.length ? (
+				<>
+					<p>{t("contextNote")}</p>
+					<dl key={index} className={styles.excerpts}>
+						{selected.excerpts.map((id, position) => {
+							const excerpt = trace.excerpts[id];
+							// biome-ignore lint/suspicious/noArrayIndexKey: a dispatch is immutable and may repeat the same excerpt.
+							return excerpt ? <ChatExcerpt key={`${id}:${position}`} excerpt={excerpt} /> : null;
+						})}
+					</dl>
+				</>
+			) : (
+				<p>{t(selected.stage === "impact" ? "proposalOnly" : "noChat")}</p>
+			)}
+		</>
+	);
+}
+
+const LABELS = {
+	previousPerson: "previousPerson",
+	previousAssistant: "previousAssistant",
+	person: "person",
+	delegation: "delegation",
+	other: "otherInput",
+	assistant: "assistant",
+	thinking: "thinking",
+	recentTool: "recentTool",
+	parentTool: "parentTool",
+	nestedTool: "nestedTool",
+} as const satisfies Record<Excerpt["kind"], string>;
+
+function ChatExcerpt({ excerpt }: { excerpt: Excerpt }) {
+	const { t } = useMessages(messages);
+	const { kind, text, source, status } = excerpt;
+	return (
+		<div data-kind={kind}>
+			<dt>
+				{t(LABELS[kind])}
+				{source && <code>{source}</code>}
+				{status && <span>{status}</span>}
+			</dt>
+			<dd dir="auto">{text || t("emptyExcerpt")}</dd>
+		</div>
+	);
+}
