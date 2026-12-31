@@ -48,6 +48,7 @@ export class ChatLog {
 		if (Array.isArray(activity.nestedCalls))
 			for (const call of activity.nestedCalls)
 				if (object(call)) add("nestedTool", call.summary, call.tool, call.status);
-		this.trace.requests.push({ stage, fragment, excerpts });
+		const hasFolder = object(state.proposal) && typeof state.proposal.workingDirectory === "string";
+		this.trace.requests.push({ stage, fragment, excerpts, hasFolder });
 	}
 }

@@ -1,10 +1,17 @@
 import {
 	allow,
+	bool,
 	constant,
 	defineFacet,
 	deny,
+	int,
+	keyed,
+	method,
+	obj,
 	PluginError,
+	SessionId,
 	until,
+	WorkspaceId,
 	withAbortSignal,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
@@ -17,7 +24,7 @@ import {
 	WorkspaceKindOf,
 } from "@earendil-works/pi-roam/v1/server";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { Classifiers, Guard, Policy } from "./contract.ts";
+import { Classifiers, Guard, Policy, SessionStatus, SessionSwitch, SwitchState } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { intentGuardPlugin as plugin } from "./plugin.ts";
 
@@ -30,9 +37,89 @@ const Saved = plugin.thingValue<typeof Guard, Policy>(Guard, "saved", {
 const yes = allow({});
 const no = deny("Intent Guard: only an administrator at this place may select a classifier.");
 
+// Default on, no row until the first change. A session override does not copy
+// a provider, change Observe/Enforce, or touch the parent's policy.
+const Switches = plugin.document("switches", {
+	version: 1,
+	keyed: true,
+	persist: true,
+	schema: SwitchState,
+	initial: () => ({ enabled: true, revision: 0 }),
+	checkpointWhen: () => true,
+});
+const SwitchStore = plugin.local("switch-store", {
+	version: 1,
+	params: {},
+	members: {
+		switches: keyed(SwitchState),
+		set: method(obj({ session: SessionId, enabled: bool(), expected: int() })),
+		clear: method(obj({ workspace: WorkspaceId })),
+	},
+});
+
 export default defineFacet((host) => {
+	host.serve(SwitchStore, (_params, self) => {
+		const switches = self.document(Switches);
+		return {
+			switches,
+			set: ({ session, enabled, expected }, ctx) =>
+				self.tx(async (tx) => {
+					const value = await tx.draft(switches, session);
+					if (value.revision !== expected)
+						throw new PluginError(plugin.id("stale"), "Intent Guard settings changed.", {
+							message: messages.message("staleSwitch"),
+						});
+					value.enabled = enabled;
+					value.revision++;
+					return null;
+				}, ctx),
+			clear: async ({ workspace }, ctx) => {
+				await switches.retire(workspace, ctx);
+				return null;
+			},
+		};
+	});
+	host.serve(
+		SessionStatus,
+		(_params, _principal, { session }, self) => ({
+			setting: self.get(SwitchStore, {}).switches.at(session),
+		}),
+		{
+			admit: (_params, principal) =>
+				constant(
+					principal.kind === "worker"
+						? allow({ session: principal.session })
+						: deny("Intent Guard: session worker only."),
+				),
+		},
+	);
+	host.serve(
+		SessionSwitch,
+		({ session }, _principal, _admitted, self) => {
+			const store = self.get(SwitchStore, {});
+			return { set: (change, ctx) => store.set({ ...change, session }, ctx) };
+		},
+		{
+			admit: ({ session }, principal, self) => {
+				const denied = deny("Intent Guard: only a human session administrator can change this switch.");
+				if (principal.kind !== "person") return constant(denied);
+				const kind = self.get(WorkspaceKindOf, { workspace: session }).kind;
+				const rights = givesTo(self, session, callerOfPrincipal(principal));
+				return self.derive([kind, rights], ([name, answers]) =>
+					name === SessionWorkspace.name &&
+					Object.hasOwn(answers, session) &&
+					answers[session]?.ticks.includes("share")
+						? yes
+						: denied,
+				);
+			},
+		},
+	);
 	thingServer(host, Guard, {
 		values: [Saved],
+		workspaceGone: async (workspace, ctx) => {
+			await (await ctx.get(SwitchStore, {})).clear({ workspace }, ctx);
+		},
 		making: async ({ thing, input }, ctx) => {
 			await Saved.start(thing, input, ctx);
 		},

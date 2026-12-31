@@ -36,6 +36,8 @@ export const STAGES = {
 	purpose: "stagePurpose",
 	scope: "stageScope",
 	drift: "stageDrift",
+	authority: "stageAuthority",
+	bounds: "stageBounds",
 	final: "stageFinal",
 } as const satisfies Record<Stage, string>;
 
@@ -47,9 +49,20 @@ function Requests({ trace, request, causes, marker, onPick }: { trace: Trace } &
 	const options = trace.requests.map(({ stage, fragment }, i) => {
 		const cause = causes?.find((item) => item.request === i + 1);
 		const label = [`#${i + 1} ${t(STAGES[stage])}`];
-		if (trace.fragments > 1) label.push(t("fragment", fragment, trace.fragments));
+		if (trace.fragments > 1)
+			label.push(stage === "purpose" ? t("allParts") : t("fragment", fragment, trace.fragments));
 		if (cause) label.push(marker);
 		return { value: String(i + 1), label: label.join(" · ") };
+	});
+	const upstream = trace.requests.flatMap(({ stage, fragment }, i) => {
+		if (i >= index || (stage !== "purpose" && fragment !== selected.fragment)) return [];
+		if (
+			selected.stage === "final" ||
+			(selected.stage === "authority" && (stage === "purpose" || stage === "impact")) ||
+			(selected.stage === "bounds" && stage === "impact")
+		)
+			return [`#${i + 1} ${t(STAGES[stage])}`];
+		return [];
 	});
 	return (
 		<>
@@ -61,6 +74,12 @@ function Requests({ trace, request, causes, marker, onPick }: { trace: Trace } &
 					onPick={(id) => onPick(Number(id))}
 				/>
 			</RowList>
+			{selected.stage !== "purpose" && <p>{t(selected.hasFolder ? "folderSent" : "folderMissing")}</p>}
+			{upstream.length > 0 && (
+				<p>
+					{t("usingEstimates")} {upstream.join(" · ")}
+				</p>
+			)}
 			{selected.excerpts.length ? (
 				<>
 					<p>{t("contextNote")}</p>

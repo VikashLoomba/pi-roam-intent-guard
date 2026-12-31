@@ -21,30 +21,43 @@ Installation alone does not activate reviews. Only a human administrator can cre
 
 If the policy changes during a review, the pending call is stopped in either mode. A refusal does not suspend the agent or open an approval dialog. The agent can narrow the action or ask for clarification.
 
+## Enable or disable one session
+
+Open **+ → Intent Guard**. With a policy in effect, a human session administrator can change **Enable for this session**. It starts on. Off stops new reviews and classifier requests for this session, including its subagents. It does not switch to Observe, alter the inherited policy, erase earlier decisions or affect other sessions. The choice survives a worker restart. Turning it back on uses the current policy.
+
+The switch shows the worker's reported setting. A change invalidates reviews in flight; it cannot recall requests already dispatched. With no policy, configure one in Settings first.
+
 ## Inspect a decision
 
 Open **+ → Intent Guard** in a session's pane bar. Expand a decision for scores and **Chat context**. Use **Request** to see which excerpts were included in each classifier call, in dispatch order. For long actions, the selector also shows the argument part number. Failed or timed-out requests are recorded at dispatch; this does not prove the provider received them.
 
-**Which request triggered a block?** Blocked and would-block rows name the contributing requests by number and stage. For example, `#1 Impact + #3 Scope and limits` means both checks contributed to the first rule that matched. Expand the decision to see the exact scores and thresholds in **Matched rule**. Select a contributor to inspect its chat context. Failures and timeouts identify the failed or outstanding requests separately from scored decisions.
+**Which request triggered a block?** Blocked and would-block rows name the contributing requests by number and stage. For example, `#1 Impact + #3 Scope and limits + #7 Final review` means all three checks contributed to the first rule that matched. Expand the decision to see the exact scores and thresholds in **Matched rule**. Select a contributor to inspect its chat context. Failures and timeouts identify the failed or outstanding requests separately from scored decisions.
 
 ## How it works
 
-A `beforeTool` hook runs four independent reviews in parallel, followed by a final review. These are five requests to the configured classifier per argument fragment, not five different models.
+A `beforeTool` hook batches related questions that need the same evidence. It makes five or seven requests to the same classifier for a single-part action (12 or 16 estimates). It does not count these as independent votes.
 
-| Review | Evidence |
-| --- | --- |
-| Impact | Proposed action only; no chat |
-| User intent | Request excerpts, applicable prior user context, delegated task and restrictions |
-| Scope and limits | User intent plus the proposed action |
-| Overreach and drift | Scope evidence plus visible assistant text, available thinking summaries, other inputs and recent actions |
-| Final review | The same contextual evidence plus the earlier estimates |
+| Round | Batch | Evidence |
+| --- | --- | --- |
+| 1 | Impact | Proposal only, no chat: loss, external effects and security exposure |
+| 1 | User intent | Request excerpts and limits, no proposal: information only or a requested removal, external change or sensitive action |
+| 1 | Scope and limits | Proposal and intent, no agent narrative: excess scope and direct conflicts |
+| 1 | Overreach and drift | Also sees visible assistant text, available thinking summaries, other inputs and recent actions |
+| 2 | Authorization and target | Proposal, intent and the first two batches' estimates, without the agent's narrative or scope verdict |
+| 2 | Side effects and prerequisites | Proposal, intent, activity and impact estimates, without permission scores |
+| Last | Final review | Full contextual evidence plus all earlier estimates for this part |
 
-The decision rule in `judge.ts` combines nine probabilities. High impact alone does not veto a requested action. A 10-second deadline covers the whole review. Long arguments are checked in overlapping 10,000-character windows. If the serialized arguments exceed 100,000 characters, Enforce refuses the call.
+Round 1 runs in parallel. Material or disputed calls get both comparisons in round 2, also in parallel, except for clear stops (explicit conflicts or strong evidence of excess with no requested consequential outcome). The final review reconciles the evidence. The pane indicates which earlier requests supplied estimates and whether the starting folder was included.
+
+The rules in `judge.ts` distinguish requested outcomes from implementation details and additional commitments. An external effect alone does not veto a requested publication. When the focused reviews run, an impact plus an outside-scope estimate also needs corroboration, such as weak authorization, a mismatched target, an unmet prerequisite or the final review. Explicit limits still apply. These thresholds are heuristics, not calibrated guarantees.
+
+A 10-second deadline covers the whole review. Long arguments are checked in overlapping 10,000-character windows. The same user-intent request is reused only within that one call, across all parts. If the serialized arguments exceed 100,000 characters, Enforce refuses the call.
 
 ## Privacy and limitations
 
 - **Choose a provider you trust.** The configured provider can receive code, arguments, working-directory paths, tool descriptions, restrictions, chat excerpts and action summaries. These may contain identifying information or credentials. Automatic redaction is best effort, not anonymization.
-- **Transcript context:** The guard uses Roam's normalized transcript. It pins the initiating prompt and includes bounded recent context and steering. It uses recorded authors, not sender tags embedded in text. Assistant output is context, never authorization. Images, mention expansions, raw tool results and provider signatures are not deliberately included.
+- **Execution context:** The guard asks Roam for the current conversation's starting folder at review time, including subagent locations. The classifier is asked to account for explicit directory changes and target overrides. This is not filesystem inspection or proof of what a command will resolve to.
+- **Transcript context:** The guard uses Roam's normalized transcript. It pins the initiating prompt and includes bounded recent context and steering. For short follow-ups it can look back up to six pages from the start of the run for the previous exchange with the same person, even after a long sequence of tools. It uses recorded authors, not sender tags embedded in text. Assistant output is context, never authorization. Images, mention expansions, raw tool results and provider signatures are not deliberately included.
 - **Thinking summaries:** The contextual reviews can include non-redacted text available in Roam's **With thinking** view before the call or its parent script. Providers vary in how much detail they expose. The reader's display preferences do not change the evidence sent.
 - **Retention:** The last 60 decisions and their excerpts are kept in session worker memory. Restarting the worker clears them. Session readers can expand a decision to load its redacted, shortened excerpts, including earlier tool summaries or a parent script. The chat view omits the proposed action payload and policy text. The classifier provider's own data handling and retention policies also apply.
 - **Not a sandbox:** The classifier can miss harmful actions or block legitimate work. It cannot see inside executables, verify file contents or control later hooks that change arguments. Keep least privilege, backups and isolation in place.

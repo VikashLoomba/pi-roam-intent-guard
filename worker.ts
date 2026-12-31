@@ -1,18 +1,21 @@
 import { arr, defineFacet, withTicks } from "@earendil-works/pi-roam/v1";
+import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { admitBySessionAccess, hook, ToolTask } from "@earendil-works/pi-roam/v1/worker";
-import { againWhen, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
+import { againWhen, SessionHarness, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { TypedModels } from "@earendil-works/pi-roam/v1/worker/providers";
-import { ChatReview, type Decision, Feed, Guard, Monitor, Trace } from "./contract.ts";
+import { ChatReview, type Decision, Feed, Guard, Monitor, SessionStatus, Trace } from "./contract.ts";
 import { assess, refusal } from "./gate.ts";
 import { intentGuardPlugin as plugin } from "./plugin.ts";
 
 // One host-lifetime local object per session worker, independent of whether the pane is open.
-const Journal = plugin.local("journal", { version: 3, params: {}, members: { feed: Feed, traces: arr(Trace) } });
+const Journal = plugin.local("journal", { version: 4, params: {}, members: { feed: Feed, traces: arr(Trace) } });
 const KEEP = 60;
 
 export default defineFacet((host) => {
 	host.serve(Journal, (_params, self) => {
 		const models = self.registry(TypedModels);
+		const harness = self.registry(SessionHarness);
+		const status = self.get(SessionStatus, {});
 		let recent: Decision[] = [];
 		const traces = self.writable<Trace[]>([]);
 		let pending = 0;
@@ -32,13 +35,21 @@ export default defineFacet((host) => {
 			const selected = { mode: policy.mode, model: policy.model };
 			active = selected;
 			publish();
-			const current = () =>
-				active === selected && nearest.ref.state.value.kind === "live" && read.policy.value === policy;
+			const live = () =>
+				active === selected &&
+				nearest.ref.state.value.kind === "live" &&
+				read.policy.value === policy &&
+				status.state.value.kind === "live";
 			return {
 				again: againWhen([read.policy], (p) => p),
 				hooks: [
 					hook(ToolTask, {
 						beforeTool: async (call, api, context) => {
+							// Keep the hook installed. Only a live, explicitly off session skips
+							// evidence collection and classification. Recheck in-flight calls.
+							const setting = status.setting.value;
+							if (live() && !setting.enabled) return undefined;
+							const current = () => live() && status.setting.value.revision === setting.revision;
 							const started = Date.now();
 							pending++;
 							publish();
@@ -46,7 +57,13 @@ export default defineFacet((host) => {
 								const { trace, ...decision } = await assess(
 									call,
 									api,
-									{ policy, current, typed: () => models.value },
+									{
+										policy,
+										current,
+										typed: () => models.value,
+										folder: async (ctx) =>
+											(await harness.value?.location(conversationKey(api.conversationId), ctx))?.folder,
+									},
 									context,
 								);
 								const at = Date.now();
@@ -72,7 +89,12 @@ export default defineFacet((host) => {
 				],
 			};
 		});
-		return { feed: self.derive([feed], ([value]) => value), traces: self.derive([traces], ([value]) => value) };
+		return {
+			feed: self.derive([feed, status.setting, status.state], ([value, setting, state]) =>
+				state.kind === "live" ? { ...value, setting } : value,
+			),
+			traces: self.derive([traces], ([value]) => value),
+		};
 	});
 	host.serve(
 		Monitor,

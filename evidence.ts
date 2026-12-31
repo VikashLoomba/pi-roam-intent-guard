@@ -1,4 +1,4 @@
-import type { Context } from "@earendil-works/pi-roam/v1";
+import { type Context, ResetEntry } from "@earendil-works/pi-roam/v1";
 import { inputAuthor } from "@earendil-works/pi-roam/v1/harness";
 import {
 	type EntryId,
@@ -94,14 +94,18 @@ export function evidence(
 	let callId: string | undefined = call.parent?.callId ?? call.id;
 	let thinkingSummary: string | undefined;
 	let collecting = true;
+	let person: string | undefined;
 	for (const entry of entries) {
 		if (first !== undefined && entry.id < first) collecting = false;
+		if (!collecting && ResetEntry.is(entry)) break;
 		const turn = publicSummary(entry, collecting ? callId : undefined);
 		if (!turn) continue;
 		if (!collecting) {
 			// For "yes, do that", include the preceding exchange, separately and never as a new grant.
 			if (!requests.length || (requests.at(-1)?.length ?? 0) > 300) break;
 			if (turn.role === "user" && turn.source === "person") {
+				const author = inputAuthor(entry);
+				if (author?.kind !== "person" || author.person !== person) break;
 				intent.previousPersonRequest = compact(turn.text, 1_200);
 				break;
 			}
@@ -110,8 +114,11 @@ export function evidence(
 			continue;
 		}
 		if (turn.role === "user") {
-			if (turn.source === "person") requests.unshift(compact(turn.text, entry.id === first ? 4_000 : 1_600));
-			else if (turn.source === "delegation" && !intent.delegatedTask)
+			if (turn.source === "person") {
+				const author = inputAuthor(entry);
+				if (author?.kind === "person") person ??= author.person;
+				requests.unshift(compact(turn.text, entry.id === first ? 4_000 : 1_600));
+			} else if (turn.source === "delegation" && !intent.delegatedTask)
 				intent.delegatedTask = compact(turn.text, 1_600);
 			else if (otherInputs.length < 3) otherInputs.unshift({ source: turn.source, text: compact(turn.text, 700) });
 			if (first === undefined) collecting = false;
@@ -147,11 +154,40 @@ export function evidence(
 	return { intent, activity, ...(thinkingSummary ? { thinkingSummary } : {}) };
 }
 
-export async function casesFor(call: ToolHookCall, api: HookApi, restrictions: string, ctx: Context): Promise<Case[]> {
-	const [live, agent, tail] = await Promise.all([
+/** A long previous run can put the person well outside the recent tool window.
+ * Look back from the initiating entry, not from the latest tool. Keep at most
+ * one preceding exchange. Do not cross a reset or another person's request. */
+async function previousExchange(first: EntryId, api: HookApi, ctx: Context): Promise<EntryRecord[]> {
+	const query = { order: "descending", maxEntryId: first } as const;
+	const prior: EntryRecord[] = [];
+	let page = await api.entries(query, 24, undefined, ctx);
+	for (let n = 1; ; n++) {
+		for (const entry of page.items) {
+			if (entry.id >= first) continue;
+			if (ResetEntry.is(entry)) return [];
+			if (inputAuthor(entry)?.kind === "person") return [...prior, entry];
+			if (!prior.length && entry.model?.[0]?.role === "assistant") {
+				const turn = publicSummary(entry);
+				if (turn?.role === "assistant" && turn.text.trim()) prior.push(entry);
+			}
+		}
+		if (!page.next || n >= 6) return prior;
+		page = await api.entries(query, 24, page.next, ctx);
+	}
+}
+
+export async function casesFor(
+	call: ToolHookCall,
+	api: HookApi,
+	restrictions: string,
+	ctx: Context,
+	folder?: (context: Context) => Promise<string | undefined>,
+): Promise<Case[]> {
+	const [live, agent, tail, location] = await Promise.all([
 		api.snapshot(LiveDoc, api.conversationId, ctx),
 		api.agent(ctx),
 		api.entries({ order: "descending" }, 24, undefined, ctx),
+		folder?.(ctx),
 	]);
 	const first = live?.run?.first;
 	const entries = [...tail.items];
@@ -172,6 +208,23 @@ export async function casesFor(call: ToolHookCall, api: HookApi, restrictions: s
 		const start = await api.entry(first, ctx);
 		if (start) entries.push(start);
 	}
+	if (first !== undefined) {
+		const initial = entries.find((entry) => entry.id === first);
+		const start = initial && publicSummary(initial);
+		// Supply older context only for short human follow-ups. Reuse the tail
+		// if it already includes the preceding human or a reset boundary.
+		if (
+			start?.role === "user" &&
+			start.source === "person" &&
+			start.text.length <= 300 &&
+			!entries.some((entry) => entry.id < first && (ResetEntry.is(entry) || inputAuthor(entry)?.kind === "person"))
+		) {
+			const prior = await previousExchange(first, api, ctx);
+			const end = entries.findIndex((entry) => entry.id < first);
+			if (end !== -1) entries.splice(end);
+			entries.push(...prior);
+		}
+	}
 	const context = evidence(entries, first, call, restrictions);
 	const siblings = live?.nestedTools?.filter((t) => t.taskId !== api.taskId).slice(-5);
 	if (siblings?.length)
@@ -181,5 +234,10 @@ export async function casesFor(call: ToolHookCall, api: HookApi, restrictions: s
 			summary: compact(argumentsJson(t.arguments), 240),
 		}));
 	const tool = (call.parent ? agent.callable : agent.tools).find((t) => t.name === call.name);
-	return proposals(call, agent.cwd, tool?.description).map((proposal) => ({ proposal, ...context }));
+	// Roam resolves a location per conversation (including subagents), not via
+	// Durable's optional agent.cwd. Never substitute the worker process's cwd.
+	return proposals(call, folder ? location : agent.cwd, tool?.description).map((proposal) => ({
+		proposal,
+		...context,
+	}));
 }

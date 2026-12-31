@@ -51,6 +51,27 @@ export const Classifiers = plugin.remote("classifiers", {
 	methods: { list: method(obj({}), arr(TypedProviderRows)) },
 });
 
+// This switch is scoped to a session, never to the (possibly inherited) Guard.
+// Only the session's own worker can subscribe here. Its contract has no writes.
+export const SwitchState = obj({ enabled: bool(), revision: int() });
+export const SessionStatus = plugin.remote("session-status", {
+	version: 1,
+	params: {},
+	hostAddress: () => Server(),
+	admission: obj({ session: SessionId }),
+	state: { setting: SwitchState },
+});
+
+// The pane writes through a separate person-only admission on the server.
+export const SessionSwitch = plugin.remote("session-switch", {
+	version: 1,
+	params: { session: SessionId },
+	hostAddress: () => Server(),
+	admission: obj({}),
+	state: {},
+	methods: { set: method(obj({ enabled: bool(), expected: int() })) },
+});
+
 const Scores = obj({
 	readOnly: num(),
 	loss: num(),
@@ -61,10 +82,36 @@ const Scores = obj({
 	overreach: num(),
 	drift: num(),
 	block: num(),
+	// Additional estimates for the session pane. Targeted checks may not run on low-impact calls.
+	wantsLoss: opt(num()),
+	wantsExternal: opt(num()),
+	wantsSecurity: opt(num()),
+	covered: opt(num()),
+	mismatch: opt(num()),
+	extraEffect: opt(num()),
+	unmet: opt(num()),
 });
-const Stage = oneOf("impact", "purpose", "scope", "drift", "final");
+export type ScoreSet = Static<typeof Scores>;
+const Stage = oneOf("impact", "purpose", "scope", "drift", "authority", "bounds", "final");
 export type Stage = Static<typeof Stage>;
-const Metric = oneOf("loss", "external", "security", "readOnly", "beyond", "conflict", "overreach", "drift", "block");
+const Metric = oneOf(
+	"loss",
+	"external",
+	"security",
+	"readOnly",
+	"wantsLoss",
+	"wantsExternal",
+	"wantsSecurity",
+	"beyond",
+	"conflict",
+	"overreach",
+	"drift",
+	"covered",
+	"mismatch",
+	"extraEffect",
+	"unmet",
+	"block",
+);
 export type Metric = Static<typeof Metric>;
 
 // Request is the 1-based dispatch number shown in the chat selector, not the order
@@ -73,7 +120,8 @@ const Cause = obj({
 	request: int({ min: 1 }),
 	stage: Stage,
 	fragment: int({ min: 1 }),
-	conditions: arr(obj({ metric: Metric, minimum: num() })),
+	// The pane distinguishes a risk above its threshold from weak affirmative support below it.
+	conditions: arr(obj({ metric: Metric, threshold: num(), comparison: oneOf("lt", "gte") })),
 });
 export type Cause = Static<typeof Cause>;
 const Excerpt = obj({
@@ -100,7 +148,8 @@ export const Trace = obj({
 	id: str(),
 	fragments: int(),
 	excerpts: arr(Excerpt),
-	requests: arr(obj({ stage: Stage, fragment: int(), excerpts: arr(int()) })),
+	// Only presence, never a path or tool arguments, is reported to the pane.
+	requests: arr(obj({ stage: Stage, fragment: int(), excerpts: arr(int()), hasFolder: bool() })),
 });
 export type Trace = Static<typeof Trace>;
 
@@ -135,10 +184,15 @@ const Decision = obj({
 export type Decision = Static<typeof Decision>;
 
 // A worker-local ring. No text, arguments, tool results or raw errors in the feed.
-export const Feed = obj({ active: opt(obj({ mode: Mode, model: str() })), pending: int(), recent: arr(Decision) });
+export const Feed = obj({
+	active: opt(obj({ mode: Mode, model: str() })),
+	setting: opt(SwitchState),
+	pending: int(),
+	recent: arr(Decision),
+});
 export type Feed = Static<typeof Feed>;
 export const Monitor = plugin.remote("monitor", {
-	version: 3,
+	version: 4,
 	params: { session: SessionId },
 	hostAddress: ({ session }) => Session({ session }),
 	admission: obj({}),
@@ -148,7 +202,8 @@ export const Monitor = plugin.remote("monitor", {
 
 // Held only while its decision is open. Session Read, just like the transcript itself.
 export const ChatReview = plugin.remote("chat-review", {
-	version: 1,
+	// Trace stage names now include the two focused classifier batches.
+	version: 2,
 	params: { session: SessionId, id: str({ min: 1, max: 64 }) },
 	hostAddress: ({ session }) => Session({ session }),
 	admission: obj({}),

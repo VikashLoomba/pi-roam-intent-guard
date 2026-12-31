@@ -36,10 +36,19 @@ type Assessment = Pick<Decision, "reason" | "scores"> & {
 
 /** Bounded concurrency for unusually large arguments. All fragments must pass. */
 export async function review(parts: Case[], classify: Dispatch): Promise<Assessment> {
+	// All windows of one proposal share the very same intent object. Ask its
+	// question batch once per review, never across tools, users or policies.
+	const sameIntent = parts.every((part) => part.intent === parts[0]?.intent);
+	let purpose: ReturnType<Dispatch> | undefined;
+	const dispatch: Dispatch = (input, stage, fragment) => {
+		if (stage !== "purpose" || !sameIntent) return classify(input, stage, fragment);
+		purpose ??= classify(input, stage, fragment);
+		return purpose;
+	};
 	let highest: Assessment | undefined;
 	for (let i = 0; i < parts.length; i += 2) {
 		const results = await Promise.all(
-			parts.slice(i, i + 2).map((part, offset) => judge(part, classify, i + offset + 1)),
+			parts.slice(i, i + 2).map((part, offset) => judge(part, dispatch, i + offset + 1)),
 		);
 		for (const result of results) {
 			if (result.reason !== "pass") return result;
@@ -54,6 +63,7 @@ export type Source = {
 	typed: () => TypedModelAccess | undefined;
 	current: () => boolean;
 	policy: Policy;
+	folder?: (context: Context) => Promise<string | undefined>;
 };
 
 /** A single deadline covers history, provider resolution and every round, even a transport ignoring abort. */
@@ -70,7 +80,7 @@ export async function assess(call: ToolHookCall, api: HookApi, source: Source, c
 		if (!access || !policy.provider || !policy.model) throw new ReviewError("unavailable");
 		const [model, parts] = await Promise.all([
 			access.model(policy.provider, policy.model, "classifier", ctx),
-			casesFor(call, api, policy.restrictions, ctx),
+			casesFor(call, api, policy.restrictions, ctx, source.folder),
 		]);
 		log.trace.fragments = parts.length;
 		return review(parts, async (input, stage, fragment) => {
@@ -108,15 +118,22 @@ export async function assess(call: ToolHookCall, api: HookApi, source: Source, c
 	// Parallel fragments can interleave. Join the winning rule to the questions actually
 	// dispatched for that part, not to a fixed request number or the last response.
 	for (const [index, request] of trace.requests.entries()) {
+		const shared = request.stage === "purpose";
 		const matched =
-			fragment === request.fragment ? (conditions ?? []).filter(([key]) => questions[index]?.includes(key)) : [];
-		const rejected = failed?.fragment === request.fragment && failed.stage === request.stage;
+			shared || fragment === request.fragment
+				? (conditions ?? []).filter(([key]) => questions[index]?.includes(key))
+				: [];
+		const rejected = failed?.stage === request.stage && (shared || failed.fragment === request.fragment);
 		if (!matched.length && !rejected && !(reason === "timeout" && pending.has(index))) continue;
 		causes.push({
 			request: index + 1,
 			stage: request.stage,
 			fragment: request.fragment,
-			conditions: matched.map(([metric, minimum]) => ({ metric, minimum })),
+			conditions: matched.map(([metric, threshold, comparison]) => ({
+				metric,
+				threshold,
+				comparison: comparison ?? "gte",
+			})),
 		});
 	}
 	return {

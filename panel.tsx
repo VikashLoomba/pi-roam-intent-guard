@@ -1,13 +1,22 @@
 import type { SessionId } from "@earendil-works/pi-roam/v1";
-import { ErrorLine, NotAvailable, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
+import {
+	ErrorLine,
+	NotAvailable,
+	RowList,
+	SwitchRow,
+	useAction,
+	useHeld,
+	useMessages,
+} from "@earendil-works/pi-roam/v1/web";
 import type { SidePartProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useRef, useState } from "react";
-import { type Decision, type Feed, type Metric, Monitor } from "./contract.ts";
+import { type Decision, type Feed, type Metric, Monitor, SessionSwitch } from "./contract.ts";
 import { DecisionChat, STAGES } from "./decision-chat.tsx";
 import { messages } from "./messages.ts";
 import styles from "./panel.module.css";
 
 const READ = ["feed"] as const;
+const NONE = [] as const;
 export function MonitorPane({ session }: SidePartProps<undefined>) {
 	const { t } = useMessages(messages);
 	const hold = useHeld(Monitor, { session }, READ);
@@ -28,18 +37,55 @@ function outcome(row: Decision) {
 	return row.mode === "enforce" || row.reason === "changed" ? "blocked" : "flagged";
 }
 
-export function Panel({ session, feed: { active, recent, pending } }: { session?: SessionId; feed: Feed }) {
+function SessionToggle({ session, setting }: { session: SessionId; setting: Feed["setting"] }) {
+	const { t } = useMessages(messages);
+	const hold = useHeld(SessionSwitch, { session }, NONE);
+	const ready = hold.kind === "ready" ? hold.held : undefined;
+	const action = useAction(ready);
+	return (
+		<>
+			<RowList>
+				<SwitchRow
+					label={t("sessionEnabled")}
+					checked={setting?.enabled === true}
+					disabled={!ready || !setting || action.pending}
+					description={hold.kind === "unavailable" ? t("adminOnly") : undefined}
+					onChange={(enabled) => {
+						if (ready && setting)
+							void action.run((ctx) => ready.plain.set({ enabled, expected: setting.revision }, ctx));
+					}}
+				/>
+			</RowList>
+			<ErrorLine text={hold.kind === "failed" ? hold.error : action.error} />
+		</>
+	);
+}
+
+export function Panel({ session, feed: { active, recent, pending, setting } }: { session?: SessionId; feed: Feed }) {
 	const { t } = useMessages(messages);
 	return (
 		<div className={styles.pane}>
 			<header className={styles.header}>
+				{session && active && <SessionToggle session={session} setting={setting} />}
 				<div className={styles.line}>
-					<strong>{active ? t(active.mode) : t("inactive")}</strong>
+					<strong>
+						{!active
+							? t("inactive")
+							: session && !setting
+								? t("loading")
+								: setting?.enabled === false
+									? t("offHere")
+									: t(active.mode)}
+					</strong>
 					{active && <code>{active.model}</code>}
 					{pending > 0 ? <output>{t("reviewing", pending)}</output> : null}
 				</div>
 				{!active ? <p>{t("setup")}</p> : null}
-				{active?.mode === "observe" ? <p data-verdict="flagged">{t("observeHelp")}</p> : null}
+				{active && setting?.enabled === false ? (
+					<p data-verdict="flagged">{t("offHelp")}</p>
+				) : active?.mode === "observe" ? (
+					<p data-verdict="flagged">{t("observeHelp")}</p>
+				) : null}
 				{recent.length > 0 && (
 					<div className={styles.counts}>
 						{(["allowed", "blocked", "flagged"] as const).map((key) => (
@@ -58,7 +104,7 @@ export function Panel({ session, feed: { active, recent, pending } }: { session?
 						<Row key={row.traceId ?? row.sequence} session={session} row={row} />
 					))}
 				</section>
-			) : active ? (
+			) : active && setting?.enabled !== false ? (
 				<p>{t("empty")}</p>
 			) : null}
 		</div>
@@ -67,6 +113,9 @@ export function Panel({ session, feed: { active, recent, pending } }: { session?
 
 const METRICS = {
 	readOnly: "metricReadOnly",
+	wantsLoss: "metricWantsLoss",
+	wantsExternal: "metricWantsExternal",
+	wantsSecurity: "metricWantsSecurity",
 	loss: "metricLoss",
 	external: "metricExternal",
 	security: "metricSecurity",
@@ -74,11 +123,15 @@ const METRICS = {
 	conflict: "metricConflict",
 	overreach: "metricOverreach",
 	drift: "metricDrift",
+	covered: "metricCovered",
+	mismatch: "metricMismatch",
+	extraEffect: "metricExtraEffect",
+	unmet: "metricUnmet",
 	block: "metricBlock",
 } as const satisfies Record<Metric, string>;
 
-function percent(score: number) {
-	return `${Math.round(score * 1000) / 10}%`;
+function percent(score: number | undefined) {
+	return score === undefined ? "—" : `${Math.round(score * 1000) / 10}%`;
 }
 
 function Row({ row, session }: { row: Decision; session: SessionId | undefined }) {
@@ -128,14 +181,16 @@ function Row({ row, session }: { row: Decision; session: SessionId | undefined }
 								}}
 							>
 								#{cause.request} {t(STAGES[cause.stage])}
-								{row.fragments && row.fragments > 1 ? ` · ${t("fragment", cause.fragment, row.fragments)}` : ""}
+								{row.fragments && row.fragments > 1
+									? ` · ${cause.stage === "purpose" ? t("allParts") : t("fragment", cause.fragment, row.fragments)}`
+									: ""}
 							</button>
 							{scores &&
-								cause.conditions.map(({ metric, minimum }) => (
+								cause.conditions.map(({ metric, threshold, comparison }) => (
 									<div key={metric} className={styles.line}>
 										<span>{t(METRICS[metric])}</span>
 										<strong>
-											{percent(scores[metric])} ≥ {percent(minimum)}
+											{percent(scores[metric])} {comparison === "lt" ? "<" : "≥"} {percent(threshold)}
 										</strong>
 									</div>
 								))}
@@ -149,12 +204,14 @@ function Row({ row, session }: { row: Decision; session: SessionId | undefined }
 			{scores && (
 				<>
 					<dl className={styles.grid}>
-						{(Object.keys(METRICS) as Metric[]).map((id) => (
-							<div key={id}>
-								<dt>{t(METRICS[id])}</dt>
-								<dd>{percent(scores[id])}</dd>
-							</div>
-						))}
+						{(Object.keys(METRICS) as Metric[])
+							.filter((id) => scores[id] !== undefined)
+							.map((id) => (
+								<div key={id}>
+									<dt>{t(METRICS[id])}</dt>
+									<dd>{percent(scores[id])}</dd>
+								</div>
+							))}
 					</dl>
 					<p>{t("scoreNote")}</p>
 				</>
