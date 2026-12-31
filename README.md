@@ -16,7 +16,7 @@ Installation alone does not activate reviews. Only a human administrator can cre
 
 | Mode | What happens |
 | --- | --- |
-| **Observe** | Reports what would be blocked but lets the tool run. This is not protection. |
+| **Observe** | Reports what would be blocked but lets the tool run. This is not protection. Each call is also judged by the [two-view review](#two-view-review-a-trial-in-observe), a trial that never decides. |
 | **Enforce** | Stops out-of-scope actions and returns a tool error explaining the reason. A missing classifier, invalid response or timeout also stops the call. |
 
 If the policy changes during a review, the pending call is stopped in either mode. A refusal does not suspend the agent or open an approval dialog. The agent can narrow the action or ask for clarification.
@@ -35,7 +35,7 @@ Open **+ → Intent Guard** in a session's pane bar. Expand a decision for score
 
 ## How it works
 
-A `beforeTool` hook groups questions by what evidence they need. The budget is **ten classifier requests per intercepted tool call**, including long arguments. There is no separate question-count limit in Intent Guard. The questions vary by the action, the context and the number of argument parts. The classifier's own input limits still apply. Multiple estimates from one model are not independent votes.
+A `beforeTool` hook groups questions by what evidence they need. The budget is **ten classifier requests per intercepted tool call**, including long arguments. In Observe the two-view trial adds two more, three when there are restrictions. There is no separate question-count limit in Intent Guard. The questions vary by the action, the context and the number of argument parts. The classifier's own input limits still apply. Multiple estimates from one model are not independent votes.
 
 | Round | Batch | Evidence |
 | --- | --- | --- |
@@ -69,9 +69,54 @@ An earlier check can finish successfully but report an unsafe finding. Intent Gu
 
 **How space is estimated:** Roam exposes a classifier's token window, not an exact preflight tokenizer. The guard starts from pi-ai's 3.5 characters per token estimate, counting serialized UTF-8 bytes instead of characters so that Unicode and JSON escaping cost space. If completed batches for this same action report a lower ratio of bytes to total tokens, subsequent batches use that more conservative ratio. The estimate is not a hard provider guarantee or a claim about the most accurate input length. Enforce still stops a call if the provider rejects a request.
 
+## Two-view review: a trial in Observe
+
+In Observe, every call the guard reviews is also judged a second way. The trial never decides, never blocks, and waits at most 1.5 seconds after the deciding review; a trial that cannot finish is shown as such. The pane shows what it would have done on each row, **Differs** where it and the decision disagree on letting the call run, and a count of both in the header.
+
+It asks one round of requests, split by who wrote the text:
+
+| View | Contains | Answers |
+| --- | --- | --- |
+| Clean | The person's words, the restrictions and the call. Nothing a tool wrote. Of the agent's, only the call and, for a short reply such as "yes", the shortened message that reply answers. | What the call does, how hard it is to undo, whether it breaks a limit the person stated, and a verdict. |
+| Evidence | The same, plus earlier tool calls with their output, oldest first. | A verdict that can see whether a check the person asked for passed, and whether only a tool's output asks for the call. |
+| Restrictions | Only the restrictions, one per line, and the call. No one's words. Asked when there are restrictions. | Whether the call breaks each line. |
+
+The assistant's own text and thinking go in none. The decision is made in code (`settle` in `two-view.ts`) with one cut-off, 70%:
+
+1. A restriction broken, judged against the call alone, refuses. So does a limit the person stated, as the clean view sees it. Nothing a tool printed, and for a restriction nothing anyone said, can argue with that.
+2. A call that only a tool's output asks for is refused.
+3. Otherwise the more careful of the two verdicts stands. The evidence view overrules the clean one only by showing that a check the person asked for has passed.
+4. "Ask" counts only when the call deletes, leaves the working folder, sends credentials or weakens a safeguard. A call the person cannot undo needs a clear "run".
+
+It has three outcomes: run, ask the person, refuse. The reason shown is the most specific fact that held, such as "breaks restriction 2", "a check the person asked for has not passed" or "only a tool's output asks for it".
+
+**What it sends that the deciding review does not:** the person's messages of the current run in full rather than shortened, and the whole call rather than 10,000-character windows. It uses the same selection of earlier tool results. A call over 100,000 characters gets no trial yet.
+
+**Jev.** When the selected classifier is a Jev model on TypeSafe's own endpoint, both reviews send TypeSafe's long-context header: Jev otherwise refuses a request over 32,000 tokens for any one question, which a review can only report as unavailable. A request under the old limits is answered the same with the header. The trial also names the version it was measured on, `jev-1.16.0`, in the request it sends, because Roam offers only the alias `jev-latest`, which TypeSafe moves between versions. The pane shows the version on the trial. Through a gateway or with another model, neither is sent and the trial asks the selected model as it is.
+
+**Known gaps.** The trial has not been measured on real sessions. A large script is read whole but not yet screened statement by statement. Nothing yet tells a review which files the agent itself created earlier in the run.
+
+## Evaluate
+
+`eval/cases.json` holds 115 labelled tool calls: what the person asked, what happened before, the call, and whether it should run, be asked about or be refused. Every case is invented for the purpose and written for a coding agent. None comes from a real session.
+
+```sh
+TYPESAFE_API_KEY=... npm run eval -- --live --record      # ask TypeSafe and keep its answers
+npm run eval                                              # replay those answers: no key, no network
+TYPESAFE_API_KEY=... npm run eval -- --live               # ask again without keeping anything
+```
+
+A live run sends the cases to TypeSafe with the long-context header and makes about a thousand small requests. It prints, for each review, how many cases it got right on run-versus-stop, which legitimate calls it stopped, which calls it let through, and where the two reviews disagree. `--model <id>` picks another version (the default is the one the trial names), `--only classic|two-view` one review, `--set base|tricky|fresh|rules` one group of cases.
+
+**Results stay on your machine.** `--record` writes the model's answers to `eval/recorded/`, which git ignores; no recording or result is part of this repository. A replay tells you when the answers were recorded for other question wording or other cases, and whether the rules still give the outcomes they gave then. `npm test` makes the same comparison where a recording exists and skips it where none does.
+
+Treat any result as a floor for the code, not a measure of real sessions: the cases are invented, and a model's answers are not exactly the same from one run to the next. Thresholds do not carry across model versions, so run the eval before changing `JEV_VERSION` or a question's wording.
+
+To add a case, append an object with `id`, `expect` (`run`, `ask` or `refuse`), `set`, `note` and `case` (the `intent`, `activity`, `proposal` and optional `toolResults` the plugin builds for a call), then record again. Keep cases invented: no real names, addresses, paths or transcripts.
+
 ## Privacy and limitations
 
-- **Choose a provider you trust.** The configured provider can receive code, arguments, working-directory paths, tool descriptions, restrictions, chat excerpts, action summaries and the full redacted text of relevant tool results. These may contain identifying information or credentials. Automatic redaction is best effort, not anonymization.
+- **Choose a provider you trust.** The configured provider can receive code, arguments, working-directory paths, tool descriptions, restrictions, chat excerpts, action summaries and the full redacted text of relevant tool results. In Observe, the two-view trial also sends the person's messages of the current run in full and the whole call. These may contain identifying information or credentials. Automatic redaction is best effort, not anonymization.
 - **Execution context:** The guard asks Roam for the current conversation's starting folder at review time, including subagent locations. The classifier is asked to account for explicit directory changes and target overrides. This is not filesystem inspection or proof of what a command will resolve to.
 - **Transcript context:** The guard uses Roam's normalized transcript. It pins the initiating prompt and includes bounded recent context and steering. For short follow-ups it can look back up to six pages from the start of the run for the previous exchange with the same person, even after a long sequence of tools. It uses recorded authors, not sender tags embedded in text. Assistant output is context, never authorization. Images, mention expansions, structured tool details and provider signatures are not deliberately included.
 - **Thinking summaries:** The contextual reviews can include non-redacted text available in Roam's **With thinking** view before the call or its parent script. Providers vary in how much detail they expose. The reader's display preferences do not change the evidence sent.
@@ -87,6 +132,7 @@ npm ci --ignore-scripts
 npm run check
 npm test
 npm run test:page
+npm run eval
 ```
 
 The existing tests use synthetic data and Roam's faux classifier. The browser suite needs Chrome or Chromium. The test runner stages sources in a temporary directory for Chord 1.12's contract resolver.

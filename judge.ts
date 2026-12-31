@@ -25,7 +25,10 @@ export type Case = {
 	toolResults?: Observation[];
 	/** Optional transcript excerpt for drift and final review only. */
 	thinkingSummary?: string;
+	/** The same people's words as `intent`, redacted but never shortened. The two-view review only. */
+	said?: Said;
 };
+export type Said = { requests: string[]; earlier?: string; delegated?: string };
 export type Scores = ScoreSet;
 export type Reason =
 	| "pass"

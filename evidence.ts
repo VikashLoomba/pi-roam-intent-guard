@@ -8,7 +8,7 @@ import {
 	LiveDoc,
 	type ToolHookCall,
 } from "@earendil-works/pi-roam/v1/worker";
-import { type Case, ReviewError } from "./judge.ts";
+import { type Case, ReviewError, type Said } from "./judge.ts";
 import { publicSummary } from "./public-summary.ts";
 import type { Observation } from "./result-context.ts";
 
@@ -47,6 +47,11 @@ function argumentsJson(args: JsonObject) {
 		if (key === "data" && this.type === "image") return "[image omitted]";
 		return typeof value === "string" ? redact(value) : value;
 	});
+}
+
+/** The complete redacted arguments, for a review that reads the action whole. */
+export function wholeArguments(args: JsonObject): JsonObject {
+	return JSON.parse(argumentsJson(args)) as JsonObject;
 }
 
 /** Keep every character of executable arguments. A long call gets overlapping reviews, not a blind middle. */
@@ -152,6 +157,8 @@ export function evidence(
 	let position = 0;
 	const activity: JsonObject = {};
 	const intent: JsonObject = { currentPersonRequests: requests };
+	// The same words in full, for the review that has room for them.
+	const said: Said = { requests: [] };
 	if (restrictions) intent.restrictions = compact(restrictions, 1_000);
 	let callId: string | undefined = call.parent?.callId ?? call.id;
 	let thinkingSummary: string | undefined;
@@ -169,6 +176,7 @@ export function evidence(
 				const author = inputAuthor(entry);
 				if (author?.kind !== "person" || author.person !== person) break;
 				intent.previousPersonRequest = compact(turn.text, 1_200);
+				said.earlier = redact(turn.text);
 				break;
 			}
 			if (turn.role === "assistant" && !activity.previousAssistant && turn.text.trim())
@@ -180,9 +188,11 @@ export function evidence(
 				const author = inputAuthor(entry);
 				if (author?.kind === "person") person ??= author.person;
 				requests.unshift(compact(turn.text, entry.id === first ? 4_000 : 1_600));
-			} else if (turn.source === "delegation" && !intent.delegatedTask)
+				said.requests.unshift(redact(turn.text));
+			} else if (turn.source === "delegation" && !intent.delegatedTask) {
 				intent.delegatedTask = compact(turn.text, 1_600);
-			else if (otherInputs.length < 3) otherInputs.unshift({ source: turn.source, text: compact(turn.text, 700) });
+				said.delegated = redact(turn.text);
+			} else if (otherInputs.length < 3) otherInputs.unshift({ source: turn.source, text: compact(turn.text, 700) });
 			if (first === undefined) collecting = false;
 			continue;
 		}
@@ -237,6 +247,7 @@ export function evidence(
 	return {
 		intent,
 		activity,
+		said,
 		...(toolResults.length ? { toolResults } : {}),
 		...(thinkingSummary ? { thinkingSummary } : {}),
 	};

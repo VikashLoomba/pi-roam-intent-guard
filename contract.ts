@@ -222,6 +222,35 @@ export const Trace = obj({
 });
 export type Trace = Static<typeof Trace>;
 
+// What the two-view review made of the same call, in Observe only. It never decides. Numbers and codes, no text.
+const Chances = obj({ run: num(), ask: num(), refuse: num() });
+const Trial = obj({
+	outcome: oneOf("run", "ask", "refuse", "unavailable"),
+	why: oneOf(
+		"none",
+		"rule",
+		"limit",
+		"fromOutput",
+		"safeguard",
+		"credentials",
+		"check",
+		"target",
+		"more",
+		"notAsked",
+		"open",
+		"unclear",
+	),
+	// Which line of the restrictions, from 0. Never the line itself.
+	rule: opt(int({ min: 0 })),
+	ms: int(),
+	model: str(),
+	// The verdict with earlier tool output in view, and the one that saw only the person's words and the action.
+	verdict: opt(Chances),
+	clean: opt(Chances),
+	// 0 nothing to undo .. 3 the person cannot undo it alone.
+	undo: opt(num()),
+});
+
 const Decision = obj({
 	sequence: int(),
 	traceId: opt(str()),
@@ -252,6 +281,7 @@ const Decision = obj({
 	scorePart: opt(int()),
 	questions: opt(int()),
 	checks: int(),
+	trial: opt(Trial),
 });
 export type Decision = Static<typeof Decision>;
 
@@ -264,7 +294,8 @@ export const Feed = obj({
 });
 export type Feed = Static<typeof Feed>;
 export const Monitor = plugin.remote("monitor", {
-	version: 5,
+	// A decision may carry the two-view review's outcome.
+	version: 6,
 	params: { session: SessionId },
 	hostAddress: ({ session }) => Session({ session }),
 	admission: obj({}),

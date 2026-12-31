@@ -15,3 +15,5 @@ dist/
 *.p12
 *.pfx
 *.local
+# Recordings of a model's answers are eval results: they stay on the machine that made them.
+eval/recorded/

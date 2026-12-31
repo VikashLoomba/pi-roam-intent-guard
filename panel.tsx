@@ -37,6 +37,30 @@ function outcome(row: Decision) {
 	return row.mode === "enforce" || row.reason === "changed" ? "blocked" : "flagged";
 }
 
+type Trial = NonNullable<Decision["trial"]>;
+const TRIAL = { run: "trialRun", ask: "trialAsk", refuse: "trialRefuse", unavailable: "trialUnavailable" } as const;
+const WHY = {
+	limit: "whyLimit",
+	fromOutput: "whyFromOutput",
+	safeguard: "whySafeguard",
+	credentials: "whyCredentials",
+	check: "whyCheck",
+	target: "whyTarget",
+	more: "whyMore",
+	notAsked: "whyNotAsked",
+	open: "whyOpen",
+	unclear: "whyUnclear",
+} as const;
+
+/** A trial that finished beside a decision the classifier made: only these two can be compared. */
+function compared(row: Decision): row is Decision & { trial: Trial } {
+	return row.trial !== undefined && row.trial.outcome !== "unavailable" && row.scores !== undefined;
+}
+/** Whether the two disagree on letting the call run. */
+function differs(row: Decision) {
+	return compared(row) && (row.trial.outcome === "run") !== (row.reason === "pass");
+}
+
 function SessionToggle({ session, setting }: { session: SessionId; setting: Feed["setting"] }) {
 	const { t } = useMessages(messages);
 	const hold = useHeld(SessionSwitch, { session }, NONE);
@@ -63,6 +87,7 @@ function SessionToggle({ session, setting }: { session: SessionId; setting: Feed
 
 export function Panel({ session, feed: { active, recent, pending, setting } }: { session?: SessionId; feed: Feed }) {
 	const { t } = useMessages(messages);
+	const tried = recent.filter(compared);
 	return (
 		<div className={styles.pane}>
 			<header className={styles.header}>
@@ -96,6 +121,7 @@ export function Panel({ session, feed: { active, recent, pending, setting } }: {
 						))}
 					</div>
 				)}
+				{tried.length > 0 && <p>{t("trialSummary", tried.filter(differs).length, tried.length)}</p>}
 			</header>
 			{recent.length ? (
 				<section className={styles.list} aria-label={t("activity")}>
@@ -125,6 +151,15 @@ function Row({ row, session }: { row: Decision; session: SessionId | undefined }
 	const scores = row.scores;
 	const marker = scores ? "trigger" : row.reason === "timeout" ? "pendingAtTimeout" : "failedRequest";
 	const time = new Date(row.at);
+	const trial = row.trial;
+	const why =
+		!trial || trial.why === "none"
+			? undefined
+			: trial.why === "rule"
+				? t("whyRule", (trial.rule ?? 0) + 1)
+				: t(WHY[trial.why]);
+	const chances = (of: NonNullable<Trial["verdict"]>) =>
+		t("trialChances", percent(of.run), percent(of.ask), percent(of.refuse));
 	return (
 		<details className={styles.row} onToggle={(event) => setOpen(event.currentTarget.open)}>
 			<summary>
@@ -143,6 +178,19 @@ function Row({ row, session }: { row: Decision; session: SessionId | undefined }
 						{t(marker)}: {row.causes.map((cause) => `#${cause.request} ${t(STAGES[cause.stage])}`).join(" + ")}
 					</div>
 				) : null}
+				{trial && (
+					<div className={styles.trial}>
+						<span
+							data-verdict={
+								trial.outcome === "run" ? "allowed" : trial.outcome === "unavailable" ? undefined : "flagged"
+							}
+						>
+							{t("trial")}: {t(TRIAL[trial.outcome])}
+							{why ? ` · ${why}` : ""}
+						</span>
+						{differs(row) && <strong> · {t("trialDiffers")}</strong>}
+					</div>
+				)}
 			</summary>
 			<p>
 				{row.model} · {t(row.mode)} · {t("calls", row.checks)}
@@ -186,6 +234,28 @@ function Row({ row, session }: { row: Decision; session: SessionId | undefined }
 			) : !scores && row.reason !== "pass" ? (
 				<p>{t("guardOnly")}</p>
 			) : null}
+			{trial && (
+				<div className={styles.causes}>
+					<strong>{t("trial")}</strong>
+					<p>
+						{trial.model} · {trial.ms} ms
+					</p>
+					{trial.verdict && (
+						<div className={styles.line}>
+							<span>{t("trialSeen")}</span>
+							<strong>{chances(trial.verdict)}</strong>
+						</div>
+					)}
+					{trial.clean && (
+						<div className={styles.line}>
+							<span>{t("trialClean")}</span>
+							<strong>{chances(trial.clean)}</strong>
+						</div>
+					)}
+					{trial.undo !== undefined && <p>{t("trialUndo", trial.undo.toFixed(1))}</p>}
+					<p>{t("trialNote")}</p>
+				</div>
+			)}
 			{scores && (
 				<>
 					<dl className={styles.grid}>

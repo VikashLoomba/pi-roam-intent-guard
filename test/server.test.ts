@@ -134,6 +134,15 @@ it("gates before execution, updates policy live, observes nested calls, and neve
 					["bash", false, "enforce", 5],
 				],
 			);
+			// Observe also runs the two-view trial; the fixture's every "yes" reads as an action only tool output asks for.
+			assert.deepEqual(
+				events.map((event) => [event.trial?.outcome, event.trial?.why]),
+				[
+					["refuse", "fromOutput"],
+					["refuse", "fromOutput"],
+					[undefined, undefined],
+				],
+			);
 			assert.doesNotMatch(JSON.stringify(events), /marker|\.txt|inspect this/);
 		}, context);
 	} finally {

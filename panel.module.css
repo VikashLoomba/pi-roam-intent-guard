@@ -104,6 +104,10 @@
 	margin-top: 6px;
 	overflow-wrap: anywhere;
 }
+.trial {
+	margin-top: 4px;
+	overflow-wrap: anywhere;
+}
 .causes {
 	border-inline-start: 3px solid var(--semantic-color-border-information);
 	padding: 4px 0 4px 12px;

@@ -27,6 +27,7 @@
 		"format": "biome check --write .",
 		"check": "tsc -p . && biome check --error-on-warnings . && pi-roam plugin check .",
 		"test": "node scripts/test.mjs server",
-		"test:page": "node scripts/test.mjs page"
+		"test:page": "node scripts/test.mjs page",
+		"eval": "node eval/run.ts"
 	}
 }

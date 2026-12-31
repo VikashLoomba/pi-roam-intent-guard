@@ -12,7 +12,11 @@ try {
 	await mkdir(cwd);
 	await symlink(join(root, "node_modules"), join(temp, "node_modules"), "junction");
 	for (const item of await readdir(root)) {
-		if (item === "test" || /^(?:.+\.(?:tsx?|css)|plugin\.json|package\.json|README\.md)$/.test(item)) {
+		if (
+			item === "test" ||
+			item === "eval" ||
+			/^(?:.+\.(?:tsx?|css)|plugin\.json|package\.json|README\.md)$/.test(item)
+		) {
 			await cp(join(root, item), join(cwd, item), { recursive: true });
 		}
 	}
