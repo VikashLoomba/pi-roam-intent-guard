@@ -168,6 +168,11 @@
 	margin: 0;
 	line-height: 1.5;
 }
+.excerpts [data-kind="toolResult"] dd {
+	max-block-size: 24em;
+	overflow: auto;
+}
+.excerpts [data-kind="toolResult"] dd,
 .excerpts [data-kind$="Tool"] dd {
 	font: var(--semantic-typography-code-secondary);
 }

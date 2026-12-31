@@ -10,6 +10,7 @@ import {
 } from "@earendil-works/pi-roam/v1/worker";
 import { type Case, ReviewError } from "./judge.ts";
 import { publicSummary } from "./public-summary.ts";
+import type { Observation } from "./result-context.ts";
 
 // Best effort *before* clipping/chunking. Never resolve a Pi secret.
 const hidden = "[redacted]";
@@ -77,6 +78,7 @@ export function proposals(call: ToolHookCall, cwd?: string, description?: string
 	return parts;
 }
 
+const recentLimit = 6;
 type Result = Extract<ReturnType<typeof publicSummary>, { role: "toolResult" }>;
 type Candidate = { result: Result; summary: string; position: number; form: boolean };
 
@@ -95,52 +97,44 @@ function words(text: string) {
 	return text.toLowerCase().match(wordPattern) ?? [];
 }
 
-// Prefer the portion around the finding to an arbitrary prefix of a log. Keep
-// neighboring lines together: removing a nearby negation could invert a result.
-function excerpt(text: string, terms: Set<string>) {
-	const limit = 600;
-	if (text.length <= limit) return text;
-	const gap = "…[shortened]…";
-	const size = limit - 2 * gap.length;
-	let offset = finding.exec(text)?.index;
-	if (offset === undefined) {
-		for (const match of text.matchAll(wordPattern)) {
-			if (terms.has(match[0].toLowerCase())) {
-				offset = match.index;
-				break;
-			}
-		}
-	}
-	const start = Math.max(0, Math.min(text.length - size, (offset ?? text.length) - 180));
-	return `${start ? gap : ""}${text.slice(start, start + size)}${start + size < text.length ? gap : ""}`;
-}
-
-// A form response or the outcome of a recent check can be useful even if it
-// is only "yes" or "not found". Never promote these to person-authored input.
-function resultExcerpts(candidates: Candidate[], call: ToolHookCall, requests: string[]): JsonObject[] {
+// Rank the complete, redacted observations before budgeting. A text form reply
+// or check outcome can matter even with no word overlap (e.g. "yes" or "passed").
+function relevantResults(candidates: Candidate[], call: ToolHookCall, requests: string[]): Observation[] {
 	if (!candidates.length) return [];
 	const terms = new Set(
 		words(`${argumentsJson(call.arguments)}\n${requests.join("\n")}`).filter((word) => !boilerplate.has(word)),
 	);
 	const ranked = candidates.flatMap(({ result, summary, position, form }) => {
 		const raw = result.text();
-		if (!raw.trim() || /\0|-----BEGIN [^\n]*PRIVATE KEY|data:[^\s,]*;base64,/i.test(raw)) return [];
+		if (!raw.trim() || /\0|-----BEGIN [^\n]*PRIVATE KEY|data:[^\s,:]*;base64,/i.test(raw)) return [];
 		const clean = redact(raw)
 			.replace(/^[ \t]*(?:set-cookie|cookie|authorization|proxy-authorization):[^\n]*/gim, hidden)
 			.replace(/[\w+/=-]{80,}/g, hidden);
-		const overlap = new Set(words(`${summary}\n${clean}`).filter((word) => terms.has(word))).size;
+		const overlap = new Set(words(summary).filter((word) => terms.has(word)));
+		let matchAt: number | undefined;
+		for (const match of clean.matchAll(wordPattern)) {
+			const word = match[0].toLowerCase();
+			if (!terms.has(word)) continue;
+			matchAt ??= match.index;
+			overlap.add(word);
+		}
+		const outcome = finding.exec(clean);
 		const failed = result.status === "error";
-		const outcome = finding.test(clean);
-		if (!form && !overlap && !(position < 2 && (failed || outcome))) return [];
-		const priority = (form ? 20 : 0) + (failed ? 5 : 0) + (outcome ? 2 : 0) + Math.min(overlap, 6) - position / 6;
-		const value = { tool: result.tool, status: result.status, call: summary, excerpt: excerpt(clean, terms) };
-		return [{ priority, position, value }];
+		if (!form && !overlap.size && !(position < recentLimit && (failed || outcome))) return [];
+		// Only used if this batch cannot fit the whole result. Prefer a failure
+		// over an earlier success, then the relevant target or final outcome.
+		const problem = /\b(?:failed|denied|not found|rejected|error|exit code [1-9]\d*)\b/i.exec(clean);
+		const focus = problem?.index ?? matchAt ?? outcome?.index ?? clean.length;
+		const value = { tool: result.tool, status: result.status, call: summary, excerpt: clean };
+		return [{ form, failed: failed || !!problem, overlap: overlap.size, position, focus, value }];
 	});
-	return ranked
-		.sort((a, b) => b.priority - a.priority)
-		.slice(0, 2)
-		.sort((a, b) => b.position - a.position)
-		.map((item) => item.value);
+	return ranked.sort(
+		(a, b) =>
+			Number(b.form) - Number(a.form) ||
+			Number(b.failed) - Number(a.failed) ||
+			b.overlap - a.overlap ||
+			a.position - b.position,
+	);
 }
 
 /** Newest first. Pair visible results with calls in this run, before the issuer only. */
@@ -155,6 +149,7 @@ export function evidence(
 	const recentCalls: JsonObject[] = [];
 	const results = new Map<string, Result>();
 	const candidates: Candidate[] = [];
+	let position = 0;
 	const activity: JsonObject = {};
 	const intent: JsonObject = { currentPersonRequests: requests };
 	if (restrictions) intent.restrictions = compact(restrictions, 1_000);
@@ -212,10 +207,11 @@ export function evidence(
 			const found = results.get(part.id);
 			results.delete(part.id);
 			const form = part.name === "ask_user";
-			// Within the same transcript tail, retain a text form even if
-			// preparatory work has moved it beyond the six latest calls.
-			if (recentCalls.length >= 6 && !form) continue;
+			// The summary list is short, but a matched result from farther back
+			// in the same transcript tail can still explain the current action.
+			const index = position++;
 			const result = found?.tool === part.name ? found : undefined;
+			if (index >= recentLimit && !result) continue;
 			const args = argumentsJson(part.arguments);
 			const summary = compact(args, 300);
 			const fields = part.arguments.questions;
@@ -227,16 +223,17 @@ export function evidence(
 						(field) => field && typeof field === "object" && !Array.isArray(field) && field.kind === "text",
 					));
 			if (result && eligible && !sensitiveSource.test(`${part.name} ${args}`)) {
-				candidates.push({ result, summary, position: recentCalls.length, form });
+				// A short reply like “yes” needs its actual question, not a clipped prompt.
+				candidates.push({ result, summary: form ? args : summary, position: index, form });
 			}
-			if (recentCalls.length < 6)
+			if (index < recentLimit)
 				recentCalls.unshift({ tool: part.name, summary, status: result?.status ?? "proposed" });
 		}
 	}
 	if (requests.length > 4) requests.splice(1, requests.length - 4, "[older instructions omitted]");
 	if (otherInputs.length) activity.untrustedInputs = otherInputs;
 	if (recentCalls.length) activity.recentCalls = recentCalls;
-	const toolResults = resultExcerpts(candidates, call, requests);
+	const toolResults = relevantResults(candidates, call, requests);
 	return {
 		intent,
 		activity,

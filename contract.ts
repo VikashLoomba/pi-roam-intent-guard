@@ -197,6 +197,10 @@ const Excerpt = obj({
 });
 export type Excerpt = Static<typeof Excerpt>;
 
+// Counts concern eligible output only. Never store excluded text in a trace.
+const ResultCoverage = obj({ complete: int(), shortened: int(), omitted: int() });
+export type ResultCoverage = Static<typeof ResultCoverage>;
+
 // One copy of each redacted excerpt per decision. Each dispatch refers to the ones it actually used.
 export const Trace = obj({
 	id: str(),
@@ -212,6 +216,7 @@ export const Trace = obj({
 			questions: int(),
 			inputs: arr(int()),
 			metrics: arr(Metric),
+			results: opt(ResultCoverage),
 		}),
 	),
 });
@@ -269,8 +274,8 @@ export const Monitor = plugin.remote("monitor", {
 
 // Held only while its decision is open. Session Read, just like the transcript itself.
 export const ChatReview = plugin.remote("chat-review", {
-	// Includes labeled excerpts from selected tool results.
-	version: 4,
+	// Each dispatch reports its tool-result coverage.
+	version: 5,
 	params: { session: SessionId, id: str({ min: 1, max: 64 }) },
 	hostAddress: ({ session }) => Session({ session }),
 	admission: obj({}),

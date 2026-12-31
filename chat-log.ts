@@ -1,6 +1,6 @@
 import { uuidv7 } from "@earendil-works/pi-roam/v1";
 import type { ClassifierContext, JsonObject } from "@earendil-works/pi-roam/v1/worker";
-import type { Excerpt, Metric, Stage, Trace } from "./contract.ts";
+import type { Excerpt, Metric, ResultCoverage, Stage, Trace } from "./contract.ts";
 
 function object(value: unknown): value is JsonObject {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -18,6 +18,7 @@ export class ChatLog {
 		parts: number[],
 		upstream: Stage[],
 		metrics: Metric[],
+		results?: ResultCoverage,
 	) {
 		const excerpts: number[] = [];
 		const add = (kind: Excerpt["kind"], text: unknown, source?: unknown, status?: unknown) => {
@@ -69,6 +70,7 @@ export class ChatLog {
 			hasFolder,
 			inputs,
 			metrics,
+			...(results ? { results } : {}),
 			questions: Object.keys(questions).length,
 		});
 	}

@@ -128,6 +128,11 @@ function Requests({ trace, request, causes, marker, onPick }: { trace: Trace } &
 					{t("usingEstimates")} {upstream.join(" · ")}
 				</p>
 			)}
+			{selected.results && (
+				<p>
+					{t("resultCoverage", selected.results.complete, selected.results.shortened, selected.results.omitted)}
+				</p>
+			)}
 			{selected.excerpts.length ? (
 				<>
 					<p>{t("contextNote")}</p>

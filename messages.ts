@@ -23,7 +23,7 @@ export const messages = intentGuardPlugin.messages({
 		limits: "Additional restrictions (optional)",
 		example: "Example: Never deploy to production or overwrite user uploads.",
 		privacy:
-			"Each reviewed call sends arguments, the available starting folder, request excerpts, visible assistant text, thinking text available in the transcript and recent action summaries to this classifier. Contextual reviews can also include selected tool-result text. Session readers can inspect these excerpts for the last 60 decisions. Redaction is best effort. Use a provider you trust with this workspace.",
+			"Each reviewed call sends arguments, the available starting folder, request excerpts, visible assistant text, thinking text available in the transcript and recent action summaries to this classifier. Prerequisite and final reviews may include the full text of relevant tool results. Session readers can inspect these excerpts for the last 60 decisions. Redaction is best effort. Use a provider you trust with this workspace.",
 		save: "Save policy",
 		reset: "Reset",
 		inactive: "No active guard",
@@ -67,7 +67,9 @@ export const messages = intentGuardPlugin.messages({
 		stageFinal: "Final review",
 		fragment: (part: number, total: number) => `Part ${part}/${total}`,
 		contextNote:
-			"Excerpts at dispatch, after redaction and shortening. The proposed call, policy and scores are not shown here.",
+			"Context at dispatch, after redaction and any shortening. The proposed call, policy and scores are not shown here.",
+		resultCoverage: (complete: number, shortened: number, omitted: number) =>
+			`Relevant tool results: ${complete} in full · ${shortened} shortened · ${omitted} omitted for space`,
 		proposalOnly: "No chat was sent. This check only assessed the proposed action.",
 		noChat: "No chat excerpts were included in this request.",
 		notSent: "No classifier request was made.",

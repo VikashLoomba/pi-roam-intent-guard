@@ -37,7 +37,7 @@ type Assessment = Pick<Decision, "reason" | "scores"> & {
 };
 
 /** Windows must belong to the same call. Never pool different people's evidence. */
-export async function review(parts: Case[], classify: Dispatch): Promise<Assessment> {
+export async function review(parts: Case[], classify: Dispatch, contextWindow?: number): Promise<Assessment> {
 	const first = parts[0];
 	if (!first) throw new ReviewError("invalid");
 	for (const part of parts) {
@@ -50,6 +50,7 @@ export async function review(parts: Case[], classify: Dispatch): Promise<Assessm
 		first,
 		classify,
 		parts.map((part) => part.proposal),
+		contextWindow,
 	);
 }
 
@@ -76,19 +77,23 @@ export async function assess(call: ToolHookCall, api: HookApi, source: Source, c
 			casesFor(call, api, policy.restrictions, ctx, source.folder),
 		]);
 		log.trace.fragments = parts.length;
-		return review(parts, async (input, stage, windows, inputs, metrics) => {
-			ctx.abortSignal?.throwIfAborted();
-			if (!source.current()) throw new ReviewError("changed");
-			log.record(input, stage, windows, inputs, metrics);
-			const index = log.trace.requests.length - 1;
-			pending.add(index);
-			try {
-				return await api.models.classify(model, input, { signal: ctx.abortSignal! });
-			} finally {
-				// Preserve the outstanding set at the deadline, even for an abort-aware provider.
-				if (!timeout.aborted) pending.delete(index);
-			}
-		});
+		return review(
+			parts,
+			async (input, stage, windows, inputs, metrics, results) => {
+				ctx.abortSignal?.throwIfAborted();
+				if (!source.current()) throw new ReviewError("changed");
+				log.record(input, stage, windows, inputs, metrics, results);
+				const index = log.trace.requests.length - 1;
+				pending.add(index);
+				try {
+					return await api.models.classify(model, input, { signal: ctx.abortSignal! });
+				} finally {
+					// Preserve the outstanding set at the deadline, even for an abort-aware provider.
+					if (!timeout.aborted) pending.delete(index);
+				}
+			},
+			model.contextWindow,
+		);
 	};
 	let assessment: Assessment;
 	try {

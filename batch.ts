@@ -1,8 +1,10 @@
 import type { ClassifierContext, ClassifierResult, JsonObject } from "@earendil-works/pi-roam/v1/worker";
-import type { Metric, ScoreSet, Stage } from "./contract.ts";
+import type { Metric, ResultCoverage, ScoreSet, Stage } from "./contract.ts";
 import type { Questions } from "./questions.ts";
 
-export type Classify = (input: ClassifierContext) => Promise<Pick<ClassifierResult, "stopReason" | "answers">>;
+export type Classify = (
+	input: ClassifierContext,
+) => Promise<Pick<ClassifierResult, "stopReason" | "answers" | "usage">>;
 // Local metadata only. The provider gets the classifier input, never the journal.
 export type Dispatch = (
 	input: ClassifierContext,
@@ -10,6 +12,7 @@ export type Dispatch = (
 	parts: number[],
 	inputs: Stage[],
 	metrics: Metric[],
+	results?: ResultCoverage,
 ) => ReturnType<Classify>;
 export type Part = { number: number; scores: Partial<ScoreSet> };
 export class ReviewError extends Error {

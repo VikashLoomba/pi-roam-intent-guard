@@ -8,7 +8,7 @@ import { assess, refusal } from "./gate.ts";
 import { intentGuardPlugin as plugin } from "./plugin.ts";
 
 // One host-lifetime local object per session worker, independent of whether the pane is open.
-const Journal = plugin.local("journal", { version: 6, params: {}, members: { feed: Feed, traces: arr(Trace) } });
+const Journal = plugin.local("journal", { version: 7, params: {}, members: { feed: Feed, traces: arr(Trace) } });
 const KEEP = 60;
 
 export default defineFacet((host) => {

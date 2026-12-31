@@ -1,3 +1,7 @@
+## Unreleased
+
+- Replace fixed tool-result cutoffs with a per-batch budget based on the classifier's context window, the assembled request and available usage reports. Relevant redacted results may now be sent in full. Show full, shortened and omitted counts in the decision pane.
+
 ## [0.1.0]
 
 First public release of Intent Guard for Pi Roam.

@@ -26,11 +26,11 @@ export function publicSummary(entry: EntryRecord, callId?: string) {
 			status: message.isError ? "error" : "ok",
 			// Don't read images or structured details. Project visible text only
 			// after the caller has matched an eligible earlier tool call.
-			text: () => {
-				const blocks = message.content.filter((item) => item.type === "text");
-				if (blocks.reduce((n, block) => n + block.text.length + 2, 0) > 100_000) return "";
-				return contentText(blocks, "\n\n");
-			},
+			text: () =>
+				contentText(
+					message.content.filter((item) => item.type === "text"),
+					"\n\n",
+				),
 		} as const;
 	}
 	if (message?.role !== "assistant" || !AssistantEntry.is(entry)) return undefined;
