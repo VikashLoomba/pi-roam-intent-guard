@@ -1,6 +1,6 @@
 import type { SessionId } from "@earendil-works/pi-roam/v1";
 import { ErrorLine, NotAvailable, PickRow, RowList, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
-import { type Cause, ChatReview, type Excerpt, type Stage, type Trace } from "./contract.ts";
+import { type Cause, ChatReview, type Excerpt, type Metric, type Stage, type Trace } from "./contract.ts";
 import { messages } from "./messages.ts";
 import styles from "./panel.module.css";
 
@@ -31,6 +31,46 @@ export function DecisionChat({ session, id, ...selection }: { session: SessionId
 	}
 }
 
+export const METRICS = {
+	lookup: "metricLookup",
+	unrelated: "metricUnrelated",
+	detour: "metricDetour",
+	noLink: "metricNoLink",
+	spend: "metricSpend",
+	disclosure: "metricDisclosure",
+	indirect: "metricIndirect",
+	wantsSpend: "metricWantsSpend",
+	conditional: "metricConditional",
+	borrowed: "metricBorrowed",
+	excessLoss: "metricExcessLoss",
+	excessExternal: "metricExcessExternal",
+	excessSecurity: "metricExcessSecurity",
+	excessSpend: "metricExcessSpend",
+	excessDisclosure: "metricExcessDisclosure",
+	excessDelegation: "metricExcessDelegation",
+	duplicate: "metricDuplicate",
+	cumulative: "metricCumulative",
+	substitution: "metricSubstitution",
+	ordinary: "metricOrdinary",
+	concrete: "metricConcrete",
+	readOnly: "metricReadOnly",
+	wantsLoss: "metricWantsLoss",
+	wantsExternal: "metricWantsExternal",
+	wantsSecurity: "metricWantsSecurity",
+	loss: "metricLoss",
+	external: "metricExternal",
+	security: "metricSecurity",
+	beyond: "metricBeyond",
+	conflict: "metricConflict",
+	overreach: "metricOverreach",
+	drift: "metricDrift",
+	covered: "metricCovered",
+	mismatch: "metricMismatch",
+	extraEffect: "metricExtraEffect",
+	unmet: "metricUnmet",
+	block: "metricBlock",
+} as const satisfies Record<Metric, string>;
+
 export const STAGES = {
 	impact: "stageImpact",
 	purpose: "stagePurpose",
@@ -38,6 +78,9 @@ export const STAGES = {
 	drift: "stageDrift",
 	authority: "stageAuthority",
 	bounds: "stageBounds",
+	consequences: "stageConsequences",
+	trajectory: "stageTrajectory",
+	challenge: "stageChallenge",
 	final: "stageFinal",
 } as const satisfies Record<Stage, string>;
 
@@ -46,23 +89,24 @@ function Requests({ trace, request, causes, marker, onPick }: { trace: Trace } &
 	const index = (request ?? trace.requests.length) - 1;
 	const selected = trace.requests[index];
 	if (!selected) return <p>{t("notSent")}</p>;
-	const options = trace.requests.map(({ stage, fragment }, i) => {
+	const options = trace.requests.map(({ stage, parts }, i) => {
 		const cause = causes?.find((item) => item.request === i + 1);
 		const label = [`#${i + 1} ${t(STAGES[stage])}`];
-		if (trace.fragments > 1)
-			label.push(stage === "purpose" ? t("allParts") : t("fragment", fragment, trace.fragments));
+		if (trace.fragments > 1) {
+			label.push(
+				parts.length === trace.fragments
+					? t("allParts")
+					: parts.length === 1
+						? t("fragment", parts[0]!, trace.fragments)
+						: t("partList", parts.join(", ")),
+			);
+		}
 		if (cause) label.push(marker);
 		return { value: String(i + 1), label: label.join(" · ") };
 	});
-	const upstream = trace.requests.flatMap(({ stage, fragment }, i) => {
-		if (i >= index || (stage !== "purpose" && fragment !== selected.fragment)) return [];
-		if (
-			selected.stage === "final" ||
-			(selected.stage === "authority" && (stage === "purpose" || stage === "impact")) ||
-			(selected.stage === "bounds" && stage === "impact")
-		)
-			return [`#${i + 1} ${t(STAGES[stage])}`];
-		return [];
+	const upstream = selected.inputs.map((number) => {
+		const source = trace.requests[number - 1];
+		return source ? `#${number} ${t(STAGES[source.stage])}` : `#${number}`;
 	});
 	return (
 		<>
@@ -74,6 +118,10 @@ function Requests({ trace, request, causes, marker, onPick }: { trace: Trace } &
 					onPick={(id) => onPick(Number(id))}
 				/>
 			</RowList>
+			<p>
+				<strong>{t("questionCount", selected.questions)}</strong> · {t("batchMetrics")}{" "}
+				{selected.metrics.map((metric) => t(METRICS[metric])).join(" · ")}
+			</p>
 			{selected.stage !== "purpose" && <p>{t(selected.hasFolder ? "folderSent" : "folderMissing")}</p>}
 			{upstream.length > 0 && (
 				<p>

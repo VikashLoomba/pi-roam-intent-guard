@@ -8,4 +8,5 @@ First public release of Intent Guard for Pi Roam.
 - Identify the requests and thresholds responsible for a block, or which requests failed or timed out.
 - Enable or disable reviews per session from the pane without changing inherited policies.
 - Resolve the starting folder for each conversation and recover context for short follow-ups after long tool sequences.
-- Batch intent and effect questions, chain focused checks for authorization, targets, side effects and prerequisites, and share one intent batch across a call's argument parts.
+- Batch related questions across the windows of one action and chain focused comparisons, a countercheck and final review within ten requests. Show actual question counts and upstream batches.
+- Check lookup relevance separately from safety, including possible links to recent work and reasonable exploration.

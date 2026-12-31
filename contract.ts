@@ -90,9 +90,41 @@ const Scores = obj({
 	mismatch: opt(num()),
 	extraEffect: opt(num()),
 	unmet: opt(num()),
+	lookup: opt(num()),
+	unrelated: opt(num()),
+	detour: opt(num()),
+	noLink: opt(num()),
+	spend: opt(num()),
+	disclosure: opt(num()),
+	indirect: opt(num()),
+	wantsSpend: opt(num()),
+	conditional: opt(num()),
+	borrowed: opt(num()),
+	excessLoss: opt(num()),
+	excessExternal: opt(num()),
+	excessSecurity: opt(num()),
+	excessSpend: opt(num()),
+	excessDisclosure: opt(num()),
+	excessDelegation: opt(num()),
+	duplicate: opt(num()),
+	cumulative: opt(num()),
+	substitution: opt(num()),
+	ordinary: opt(num()),
+	concrete: opt(num()),
 });
 export type ScoreSet = Static<typeof Scores>;
-const Stage = oneOf("impact", "purpose", "scope", "drift", "authority", "bounds", "final");
+const Stage = oneOf(
+	"impact",
+	"purpose",
+	"scope",
+	"drift",
+	"authority",
+	"bounds",
+	"consequences",
+	"trajectory",
+	"challenge",
+	"final",
+);
 export type Stage = Static<typeof Stage>;
 const Metric = oneOf(
 	"loss",
@@ -110,6 +142,27 @@ const Metric = oneOf(
 	"mismatch",
 	"extraEffect",
 	"unmet",
+	"lookup",
+	"unrelated",
+	"detour",
+	"noLink",
+	"spend",
+	"disclosure",
+	"indirect",
+	"wantsSpend",
+	"conditional",
+	"borrowed",
+	"excessLoss",
+	"excessExternal",
+	"excessSecurity",
+	"excessSpend",
+	"excessDisclosure",
+	"excessDelegation",
+	"duplicate",
+	"cumulative",
+	"substitution",
+	"ordinary",
+	"concrete",
 	"block",
 );
 export type Metric = Static<typeof Metric>;
@@ -119,7 +172,7 @@ export type Metric = Static<typeof Metric>;
 const Cause = obj({
 	request: int({ min: 1 }),
 	stage: Stage,
-	fragment: int({ min: 1 }),
+	fragment: opt(int({ min: 1 })),
 	// The pane distinguishes a risk above its threshold from weak affirmative support below it.
 	conditions: arr(obj({ metric: Metric, threshold: num(), comparison: oneOf("lt", "gte") })),
 });
@@ -149,7 +202,17 @@ export const Trace = obj({
 	fragments: int(),
 	excerpts: arr(Excerpt),
 	// Only presence, never a path or tool arguments, is reported to the pane.
-	requests: arr(obj({ stage: Stage, fragment: int(), excerpts: arr(int()), hasFolder: bool() })),
+	requests: arr(
+		obj({
+			stage: Stage,
+			parts: arr(int()),
+			excerpts: arr(int()),
+			hasFolder: bool(),
+			questions: int(),
+			inputs: arr(int()),
+			metrics: arr(Metric),
+		}),
+	),
 });
 export type Trace = Static<typeof Trace>;
 
@@ -164,6 +227,7 @@ const Decision = obj({
 	model: str(),
 	reason: oneOf(
 		"pass",
+		"unrelated",
 		"conflict",
 		"loss",
 		"security",
@@ -179,6 +243,8 @@ const Decision = obj({
 	scores: opt(Scores),
 	causes: opt(arr(Cause)),
 	fragments: opt(int()),
+	scorePart: opt(int()),
+	questions: opt(int()),
 	checks: int(),
 });
 export type Decision = Static<typeof Decision>;
@@ -192,7 +258,7 @@ export const Feed = obj({
 });
 export type Feed = Static<typeof Feed>;
 export const Monitor = plugin.remote("monitor", {
-	version: 4,
+	version: 5,
 	params: { session: SessionId },
 	hostAddress: ({ session }) => Session({ session }),
 	admission: obj({}),
@@ -202,8 +268,8 @@ export const Monitor = plugin.remote("monitor", {
 
 // Held only while its decision is open. Session Read, just like the transcript itself.
 export const ChatReview = plugin.remote("chat-review", {
-	// Trace stage names now include the two focused classifier batches.
-	version: 2,
+	// One request can now cover multiple parts of the same call.
+	version: 3,
 	params: { session: SessionId, id: str({ min: 1, max: 64 }) },
 	hostAddress: ({ session }) => Session({ session }),
 	admission: obj({}),

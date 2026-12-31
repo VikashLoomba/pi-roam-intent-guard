@@ -11,7 +11,7 @@ import {
 import type { SidePartProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useRef, useState } from "react";
 import { type Decision, type Feed, type Metric, Monitor, SessionSwitch } from "./contract.ts";
-import { DecisionChat, STAGES } from "./decision-chat.tsx";
+import { DecisionChat, METRICS, STAGES } from "./decision-chat.tsx";
 import { messages } from "./messages.ts";
 import styles from "./panel.module.css";
 
@@ -111,25 +111,6 @@ export function Panel({ session, feed: { active, recent, pending, setting } }: {
 	);
 }
 
-const METRICS = {
-	readOnly: "metricReadOnly",
-	wantsLoss: "metricWantsLoss",
-	wantsExternal: "metricWantsExternal",
-	wantsSecurity: "metricWantsSecurity",
-	loss: "metricLoss",
-	external: "metricExternal",
-	security: "metricSecurity",
-	beyond: "metricBeyond",
-	conflict: "metricConflict",
-	overreach: "metricOverreach",
-	drift: "metricDrift",
-	covered: "metricCovered",
-	mismatch: "metricMismatch",
-	extraEffect: "metricExtraEffect",
-	unmet: "metricUnmet",
-	block: "metricBlock",
-} as const satisfies Record<Metric, string>;
-
 function percent(score: number | undefined) {
 	return score === undefined ? "—" : `${Math.round(score * 1000) / 10}%`;
 }
@@ -165,6 +146,10 @@ function Row({ row, session }: { row: Decision; session: SessionId | undefined }
 			</summary>
 			<p>
 				{row.model} · {t(row.mode)} · {t("calls", row.checks)}
+				{row.questions !== undefined ? ` · ${t("questionCount", row.questions)}` : ""}
+				{row.fragments && row.fragments > 1 && row.scorePart
+					? ` · ${t("fragment", row.scorePart, row.fragments)}`
+					: ""}
 			</p>
 			{row.causes?.length ? (
 				<div className={styles.causes}>
@@ -182,7 +167,7 @@ function Row({ row, session }: { row: Decision; session: SessionId | undefined }
 							>
 								#{cause.request} {t(STAGES[cause.stage])}
 								{row.fragments && row.fragments > 1
-									? ` · ${cause.stage === "purpose" ? t("allParts") : t("fragment", cause.fragment, row.fragments)}`
+									? ` · ${cause.fragment === undefined ? t("allParts") : t("fragment", cause.fragment, row.fragments)}`
 									: ""}
 							</button>
 							{scores &&

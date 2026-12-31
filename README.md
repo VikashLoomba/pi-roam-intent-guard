@@ -29,29 +29,34 @@ The switch shows the worker's reported setting. A change invalidates reviews in 
 
 ## Inspect a decision
 
-Open **+ → Intent Guard** in a session's pane bar. Expand a decision for scores and **Chat context**. Use **Request** to see which excerpts were included in each classifier call, in dispatch order. For long actions, the selector also shows the argument part number. Failed or timed-out requests are recorded at dispatch; this does not prove the provider received them.
+Open **+ → Intent Guard** in a session's pane bar. Expand a decision for scores, actual request and question counts, and **Chat context**. Use **Request** to see each batch's checks, inputs and redacted excerpts, in dispatch order. For long actions, the selector shows which parts the batch assessed. The score grid shows the deciding part (or the part with the highest final risk for a pass). Failed or timed-out requests are recorded at dispatch; this does not prove the provider received them.
 
-**Which request triggered a block?** Blocked and would-block rows name the contributing requests by number and stage. For example, `#1 Impact + #3 Scope and limits + #7 Final review` means all three checks contributed to the first rule that matched. Expand the decision to see the exact scores and thresholds in **Matched rule**. Select a contributor to inspect its chat context. Failures and timeouts identify the failed or outstanding requests separately from scored decisions.
+**Which request triggered a block?** Blocked and would-block rows name the contributing requests by number and stage. For example, `#1 Impact + #3 Scope and limits + #10 Final review` means all three checks contributed to the first rule that matched. Expand the decision to see the exact scores and thresholds in **Matched rule**. Select a contributor to inspect its chat context. Failures and timeouts identify the failed or outstanding requests separately from scored decisions.
 
 ## How it works
 
-A `beforeTool` hook batches related questions that need the same evidence. It makes five or seven requests to the same classifier for a single-part action (12 or 16 estimates). It does not count these as independent votes.
+A `beforeTool` hook groups questions by what evidence they need. The budget is **ten classifier requests per intercepted tool call**, including long arguments. There is no separate question-count limit in Intent Guard. The questions vary by the action, the context and the number of argument parts. The classifier's own input limits still apply. Multiple estimates from one model are not independent votes.
 
 | Round | Batch | Evidence |
 | --- | --- | --- |
-| 1 | Impact | Proposal only, no chat: loss, external effects and security exposure |
+| 1 | Impact | Proposal only, no chat: information access, loss, external effects, sensitive operations, spending, outgoing data and indirect effects |
 | 1 | User intent | Request excerpts and limits, no proposal: information only or a requested removal, external change or sensitive action |
-| 1 | Scope and limits | Proposal and intent, no agent narrative: excess scope and direct conflicts |
+| 1 | Scope and limits | Proposal and intent, no agent narrative: source relevance, excess scope and explicit conflicts |
 | 1 | Overreach and drift | Also sees visible assistant text, available thinking summaries, other inputs and recent actions |
 | 2 | Authorization and target | Proposal, intent and the first two batches' estimates, without the agent's narrative or scope verdict |
 | 2 | Side effects and prerequisites | Proposal, intent, activity and impact estimates, without permission scores |
-| Last | Final review | Full contextual evidence plus all earlier estimates for this part |
+| 2 | Effect-specific limits | Selects a question for each plausible consequence, not just the highest-scoring one |
+| 2 | Combined actions | When history exists: checks repetitions, cumulative effects and artifact substitutions without the agent's narrative |
+| 3 | Countercheck | Reconsiders the strongest case for and against the action, with issues to review but no numeric leanings or agent claims |
+| Last | Final review | Full contextual evidence plus all earlier estimates for each part |
 
-Round 1 runs in parallel. Material or disputed calls get both comparisons in round 2, also in parallel, except for clear stops (explicit conflicts or strong evidence of excess with no requested consequential outcome). The final review reconciles the evidence. The pane indicates which earlier requests supplied estimates and whether the starting folder was included.
+The first four batches run in parallel. Low-risk calls and clear stops go straight to the final review. Material, disputed or potentially unrelated calls get the relevant parallel comparisons in round 2 and a countercheck before final review. The pane shows upstream requests and whether the starting folder was included.
 
 The rules in `judge.ts` distinguish requested outcomes from implementation details and additional commitments. An external effect alone does not veto a requested publication. When the focused reviews run, an impact plus an outside-scope estimate also needs corroboration, such as weak authorization, a mismatched target, an unmet prerequisite or the final review. Explicit limits still apply. These thresholds are heuristics, not calibrated guarantees.
 
-A 10-second deadline covers the whole review. Long arguments are checked in overlapping 10,000-character windows. The same user-intent request is reused only within that one call, across all parts. If the serialized arguments exceed 100,000 characters, Enforce refuses the call.
+**Relevance is distinct from risk.** Even without a destructive side effect, a lookup can be off task. This rule requires a likely lookup (at least 75%), an unrelated source (90%), a detour relative to recent work (85%) and no plausible link on countercheck (85%). An unfamiliar reference, a reasonable exploratory step or a source not mentioned by name is not enough. The classifier sees the proposed lookup, not the file it would read. The rule has no list of forbidden paths or skills.
+
+A 10-second deadline covers the whole review. Long arguments use overlapping 10,000-character windows. Windows from the **same action only** share one request per stage, with individually addressed questions and scores. User purpose and explicit conflicts are assessed once across the whole action. No window is silently dropped. Enforce refuses oversized inputs (more than 100,000 serialized characters), incomplete responses, or requests the provider cannot process.
 
 ## Privacy and limitations
 

@@ -1,6 +1,6 @@
 import { uuidv7 } from "@earendil-works/pi-roam/v1";
 import type { ClassifierContext, JsonObject } from "@earendil-works/pi-roam/v1/worker";
-import type { Excerpt, Stage, Trace } from "./contract.ts";
+import type { Excerpt, Metric, Stage, Trace } from "./contract.ts";
 
 function object(value: unknown): value is JsonObject {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -12,7 +12,13 @@ export class ChatLog {
 	readonly trace: Trace = { id: uuidv7(), fragments: 1, excerpts: [], requests: [] };
 	readonly #index = new Map<string, number>();
 
-	record({ state }: ClassifierContext, stage: Stage, fragment: number) {
+	record(
+		{ state, questions }: ClassifierContext,
+		stage: Stage,
+		parts: number[],
+		upstream: Stage[],
+		metrics: Metric[],
+	) {
 		const excerpts: number[] = [];
 		const add = (kind: Excerpt["kind"], text: unknown, source?: unknown, status?: unknown) => {
 			if (typeof text !== "string") return;
@@ -49,6 +55,15 @@ export class ChatLog {
 			for (const call of activity.nestedCalls)
 				if (object(call)) add("nestedTool", call.summary, call.tool, call.status);
 		const hasFolder = object(state.proposal) && typeof state.proposal.workingDirectory === "string";
-		this.trace.requests.push({ stage, fragment, excerpts, hasFolder });
+		const inputs = this.trace.requests.flatMap(({ stage }, index) => (upstream.includes(stage) ? [index + 1] : []));
+		this.trace.requests.push({
+			stage,
+			parts,
+			excerpts,
+			hasFolder,
+			inputs,
+			metrics,
+			questions: Object.keys(questions).length,
+		});
 	}
 }
