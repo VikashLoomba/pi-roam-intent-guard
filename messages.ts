@@ -33,6 +33,13 @@ export const messages = intentGuardPlugin.messages({
 		empty: "Waiting for the next tool call.",
 		retention:
 			"Last 60 decisions, including subagents. Expand a decision to inspect the chat sent with each classifier request. Cleared on worker restart.",
+		trigger: "Trigger",
+		ruleMatched: "Matched rule",
+		ruleHint: "All the conditions above were met. Select a request to see its chat context.",
+		pendingAtTimeout: "Pending at timeout",
+		failedRequest: "Failed request",
+		noVerdict: "The review could not finish. This was not a classifier verdict.",
+		guardOnly: "The guard stopped the review without a classifier verdict.",
 		chatContext: "Chat context",
 		request: "Request",
 		stageImpact: "Impact",
@@ -84,6 +91,6 @@ export const messages = intentGuardPlugin.messages({
 		metricOverreach: "Overreach",
 		metricDrift: "Diversion",
 		metricBlock: "Final review",
-		scoreNote: "Classifier estimates, not cutoffs. A requested action may have high impact and still be allowed.",
+		scoreNote: "These scores are estimates. A requested action may have high impact and still be allowed.",
 	},
 });

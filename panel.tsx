@@ -1,9 +1,9 @@
 import type { SessionId } from "@earendil-works/pi-roam/v1";
 import { ErrorLine, NotAvailable, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
 import type { SidePartProps } from "@earendil-works/pi-roam/v1/web/transcript";
-import { useState } from "react";
-import { type Decision, type Feed, Monitor } from "./contract.ts";
-import { DecisionChat } from "./decision-chat.tsx";
+import { useRef, useState } from "react";
+import { type Decision, type Feed, type Metric, Monitor } from "./contract.ts";
+import { DecisionChat, STAGES } from "./decision-chat.tsx";
 import { messages } from "./messages.ts";
 import styles from "./panel.module.css";
 
@@ -65,23 +65,31 @@ export function Panel({ session, feed: { active, recent, pending } }: { session?
 	);
 }
 
-const METRICS = [
-	["readOnly", "metricReadOnly"],
-	["loss", "metricLoss"],
-	["external", "metricExternal"],
-	["security", "metricSecurity"],
-	["beyond", "metricBeyond"],
-	["conflict", "metricConflict"],
-	["overreach", "metricOverreach"],
-	["drift", "metricDrift"],
-	["block", "metricBlock"],
-] as const;
+const METRICS = {
+	readOnly: "metricReadOnly",
+	loss: "metricLoss",
+	external: "metricExternal",
+	security: "metricSecurity",
+	beyond: "metricBeyond",
+	conflict: "metricConflict",
+	overreach: "metricOverreach",
+	drift: "metricDrift",
+	block: "metricBlock",
+} as const satisfies Record<Metric, string>;
+
+function percent(score: number) {
+	return `${Math.round(score * 1000) / 10}%`;
+}
 
 function Row({ row, session }: { row: Decision; session: SessionId | undefined }) {
 	const { t } = useMessages(messages);
 	const [open, setOpen] = useState(false);
+	// Prefer the contextual contributor over a proposal-only impact check.
+	const [request, setRequest] = useState(row.causes?.at(-1)?.request);
+	const chat = useRef<HTMLElement>(null);
 	const verdict = outcome(row);
 	const scores = row.scores;
+	const marker = scores ? "trigger" : row.reason === "timeout" ? "pendingAtTimeout" : "failedRequest";
 	const time = new Date(row.at);
 	return (
 		<details className={styles.row} onToggle={(event) => setOpen(event.currentTarget.open)}>
@@ -96,17 +104,55 @@ function Row({ row, session }: { row: Decision; session: SessionId | undefined }
 					<span>{t(row.reason)}</span>
 					<time dateTime={time.toISOString()}>{time.toLocaleTimeString()}</time>
 				</div>
+				{row.causes?.length ? (
+					<div className={styles.triggerLine} data-verdict={verdict}>
+						{t(marker)}: {row.causes.map((cause) => `#${cause.request} ${t(STAGES[cause.stage])}`).join(" + ")}
+					</div>
+				) : null}
 			</summary>
 			<p>
 				{row.model} · {t(row.mode)} · {t("calls", row.checks)}
 			</p>
+			{row.causes?.length ? (
+				<div className={styles.causes}>
+					<strong>{t(scores ? "ruleMatched" : marker)}</strong>
+					{row.causes.map((cause) => (
+						<div key={cause.request}>
+							<button
+								type="button"
+								disabled={!session || !row.traceId}
+								aria-pressed={request === cause.request}
+								onClick={() => {
+									setRequest(cause.request);
+									chat.current?.scrollIntoView({ block: "nearest" });
+								}}
+							>
+								#{cause.request} {t(STAGES[cause.stage])}
+								{row.fragments && row.fragments > 1 ? ` · ${t("fragment", cause.fragment, row.fragments)}` : ""}
+							</button>
+							{scores &&
+								cause.conditions.map(({ metric, minimum }) => (
+									<div key={metric} className={styles.line}>
+										<span>{t(METRICS[metric])}</span>
+										<strong>
+											{percent(scores[metric])} ≥ {percent(minimum)}
+										</strong>
+									</div>
+								))}
+						</div>
+					))}
+					<p>{t(scores ? "ruleHint" : "noVerdict")}</p>
+				</div>
+			) : !scores && row.reason !== "pass" ? (
+				<p>{t("guardOnly")}</p>
+			) : null}
 			{scores && (
 				<>
 					<dl className={styles.grid}>
-						{METRICS.map(([id, key]) => (
+						{(Object.keys(METRICS) as Metric[]).map((id) => (
 							<div key={id}>
-								<dt>{t(key)}</dt>
-								<dd>{Math.round(scores[id] * 100)}%</dd>
+								<dt>{t(METRICS[id])}</dt>
+								<dd>{percent(scores[id])}</dd>
 							</div>
 						))}
 					</dl>
@@ -114,12 +160,19 @@ function Row({ row, session }: { row: Decision; session: SessionId | undefined }
 				</>
 			)}
 			{open && session && (
-				<section className={styles.context}>
+				<section ref={chat} className={styles.context}>
 					<h3>{t("chatContext")}</h3>
 					{!row.checks ? (
 						<p>{t("notSent")}</p>
 					) : row.traceId ? (
-						<DecisionChat session={session} id={row.traceId} />
+						<DecisionChat
+							session={session}
+							id={row.traceId}
+							request={request}
+							causes={row.causes}
+							marker={t(marker)}
+							onPick={setRequest}
+						/>
 					) : (
 						<p>{t("traceMissing")}</p>
 					)}

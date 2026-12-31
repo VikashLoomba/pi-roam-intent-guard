@@ -2,9 +2,9 @@ import { awaitWithContext, type Context, withAbortSignal, withCancel } from "@ea
 import type { HookApi, ToolHookCall } from "@earendil-works/pi-roam/v1/worker";
 import type { TypedModelAccess } from "@earendil-works/pi-roam/v1/worker/providers";
 import { ChatLog } from "./chat-log.ts";
-import type { Decision, Policy } from "./contract.ts";
+import type { Cause, Decision, Policy } from "./contract.ts";
 import { casesFor } from "./evidence.ts";
-import { type Case, type Dispatch, judge, type Reason, ReviewError } from "./judge.ts";
+import { type Case, type Condition, type Dispatch, judge, type Reason, ReviewError } from "./judge.ts";
 
 const explanation: Record<Exclude<Reason, "pass">, string> = {
 	loss: "Risk of data loss or disruption beyond the requested scope.",
@@ -28,7 +28,11 @@ export function refusal(reason: Reason, mode: Policy["mode"]) {
 	};
 }
 
-type Assessment = Pick<Decision, "reason" | "scores">;
+type Assessment = Pick<Decision, "reason" | "scores"> & {
+	fragment?: number;
+	conditions?: Condition[];
+	failed?: ReviewError["failed"];
+};
 
 /** Bounded concurrency for unusually large arguments. All fragments must pass. */
 export async function review(parts: Case[], classify: Dispatch): Promise<Assessment> {
@@ -57,6 +61,8 @@ export async function assess(call: ToolHookCall, api: HookApi, source: Source, c
 	const timeout = AbortSignal.timeout(timeoutMs);
 	const { context: ctx, cancel } = withCancel(withAbortSignal(timeout, context));
 	const log = new ChatLog();
+	const questions: string[][] = [];
+	const pending = new Set<number>();
 	const run = async (): Promise<Assessment> => {
 		const { policy } = source;
 		const access = source.typed();
@@ -71,7 +77,14 @@ export async function assess(call: ToolHookCall, api: HookApi, source: Source, c
 			ctx.abortSignal?.throwIfAborted();
 			if (!source.current()) throw new ReviewError("changed");
 			log.record(input, stage, fragment);
-			return api.models.classify(model, input, { signal: ctx.abortSignal! });
+			const index = questions.push(Object.keys(input.questions)) - 1;
+			pending.add(index);
+			try {
+				return await api.models.classify(model, input, { signal: ctx.abortSignal! });
+			} finally {
+				// Preserve the outstanding set at the deadline, even for an abort-aware provider.
+				if (!timeout.aborted) pending.delete(index);
+			}
 		});
 	};
 	let assessment: Assessment;
@@ -80,12 +93,38 @@ export async function assess(call: ToolHookCall, api: HookApi, source: Source, c
 	} catch (error) {
 		// Never echo provider errors, which can contain headers or parts of the request.
 		context.abortSignal?.throwIfAborted();
-		assessment = {
-			reason: timeout.aborted ? "timeout" : error instanceof ReviewError ? error.reason : "unavailable",
-		};
+		assessment = timeout.aborted
+			? { reason: "timeout" }
+			: error instanceof ReviewError
+				? { reason: error.reason, failed: error.failed }
+				: { reason: "unavailable" };
 	} finally {
 		cancel();
 	}
 	if (!source.current()) assessment = { reason: "changed" };
-	return { ...assessment, checks: log.trace.requests.length, trace: log.trace };
+	const { reason, scores, fragment, conditions, failed } = assessment;
+	const { trace } = log;
+	const causes: Cause[] = [];
+	// Parallel fragments can interleave. Join the winning rule to the questions actually
+	// dispatched for that part, not to a fixed request number or the last response.
+	for (const [index, request] of trace.requests.entries()) {
+		const matched =
+			fragment === request.fragment ? (conditions ?? []).filter(([key]) => questions[index]?.includes(key)) : [];
+		const rejected = failed?.fragment === request.fragment && failed.stage === request.stage;
+		if (!matched.length && !rejected && !(reason === "timeout" && pending.has(index))) continue;
+		causes.push({
+			request: index + 1,
+			stage: request.stage,
+			fragment: request.fragment,
+			conditions: matched.map(([metric, minimum]) => ({ metric, minimum })),
+		});
+	}
+	return {
+		reason,
+		...(scores ? { scores } : {}),
+		...(causes.length ? { causes } : {}),
+		fragments: trace.fragments,
+		checks: trace.requests.length,
+		trace,
+	};
 }

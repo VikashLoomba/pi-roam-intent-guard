@@ -5,3 +5,4 @@ First public release of Intent Guard for Pi Roam.
 - Review direct tool calls, Code Mode scripts and nested calls against user intent.
 - Configure the classifier, Enforce or Observe mode, and additional restrictions by scope.
 - Inspect recent decisions, component scores and the chat excerpts used by each request.
+- Identify the requests and thresholds responsible for a block, or which requests failed or timed out.

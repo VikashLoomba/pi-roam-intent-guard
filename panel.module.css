@@ -99,7 +99,38 @@
 .row[open] > summary {
 	padding-bottom: 0;
 }
+.triggerLine {
+	font-weight: 600;
+	margin-top: 6px;
+	overflow-wrap: anywhere;
+}
+.causes {
+	border-inline-start: 3px solid var(--semantic-color-border-information);
+	padding: 4px 0 4px 12px;
+	margin: 12px 0;
+}
+.causes > div {
+	margin-top: 6px;
+}
+.causes button {
+	font: inherit;
+	color: inherit;
+	text-align: start;
+	background: none;
+	border: 0;
+	padding: 4px 0;
+	cursor: pointer;
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+.causes button[aria-pressed="true"] {
+	font-weight: 600;
+}
+.causes p {
+	margin-bottom: 0;
+}
 .context {
+	scroll-margin-top: 140px;
 	margin: 14px 0 6px;
 	min-width: 0;
 }

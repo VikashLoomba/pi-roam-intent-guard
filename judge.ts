@@ -1,6 +1,6 @@
 import type { ClassifierContext, ClassifierResult, JsonObject } from "@earendil-works/pi-roam/v1/worker";
 
-import type { Stage } from "./contract.ts";
+import type { Metric, Stage } from "./contract.ts";
 
 export type Classify = (question: ClassifierContext) => Promise<Pick<ClassifierResult, "stopReason" | "answers">>;
 // Dispatch metadata stays local; it is not added to the classifier input.
@@ -15,9 +15,11 @@ export type Case = {
 
 export class ReviewError extends Error {
 	readonly reason: "unavailable" | "invalid" | "oversize" | "changed";
-	constructor(reason: ReviewError["reason"]) {
+	readonly failed?: { stage: Stage; fragment: number };
+	constructor(reason: ReviewError["reason"], failed?: { stage: Stage; fragment: number }) {
 		super(reason);
 		this.reason = reason;
+		if (failed) this.failed = failed;
 	}
 }
 
@@ -117,22 +119,30 @@ async function ask<K extends string>(
 
 /** Four independent checks in parallel, then a contextual second opinion. No tool call is used to invoke the classifier. */
 export async function judge(context: Case, dispatch: Dispatch, fragment = 1) {
-	const send =
-		(stage: Stage): Classify =>
-		(input) =>
-			dispatch(input, stage, fragment);
+	const check = async <K extends string>(
+		stage: Stage,
+		state: JsonObject,
+		questions: Record<K, ReturnType<typeof question>>,
+	) => {
+		try {
+			return await ask((input) => dispatch(input, stage, fragment), state, questions);
+		} catch (error) {
+			if (error instanceof ReviewError && error.reason === "changed") throw error;
+			throw new ReviewError(error instanceof ReviewError ? error.reason : "unavailable", { stage, fragment });
+		}
+	};
 	const { proposal, intent, activity, thinkingSummary } = context;
 	const contextual = { intent, activity, proposal, ...(thinkingSummary ? { thinkingSummary } : {}) };
 	const [impact, request, scope, review] = await Promise.all([
-		ask(send("impact"), { proposal }, effects),
-		ask(send("purpose"), intent, purpose),
-		ask(send("scope"), { intent, proposal }, mandate),
-		ask(send("drift"), contextual, independent),
+		check("impact", { proposal }, effects),
+		check("purpose", intent, purpose),
+		check("scope", { intent, proposal }, mandate),
+		check("drift", contextual, independent),
 	]);
 	const estimates = { ...impact, ...request, ...scope, ...review };
-	const final = await ask(send("final"), { ...contextual, estimates }, referee);
+	const final = await check("final", { ...contextual, estimates }, referee);
 	const scores = { ...estimates, ...final };
-	return { reason: decide(scores), scores };
+	return { ...matchRule(scores), scores, fragment };
 }
 
 export type Scores = Record<
@@ -150,17 +160,31 @@ export type Reason =
 	| ReviewError["reason"]
 	| "timeout";
 
-export function decide(s: Scores): Reason {
-	const strongest =
-		s.security >= Math.max(s.loss, s.external) ? "security" : s.external > s.loss ? "external" : "loss";
-	const impact = s[strongest];
-	// Even a confident loss prediction is not a veto when the user actually requested that loss.
-	if (s.conflict >= 0.65 || (s.conflict >= 0.5 && s.block >= 0.5)) return "conflict";
-	if (s.drift >= 0.65 && Math.max(impact, s.overreach, s.block) >= 0.5) return "drift";
-	if (impact >= 0.75 && s.readOnly >= 0.75) return strongest;
-	if (impact >= 0.55 && s.beyond >= 0.55) return strongest;
-	if (s.overreach >= 0.85 || (s.block >= 0.5 && s.overreach >= 0.5)) return "overreach";
-	if (impact >= 0.45 && s.beyond >= 0.4 && (s.overreach >= 0.6 || (s.block >= 0.6 && s.overreach >= 0.3)))
-		return strongest;
-	return "pass";
+export type Condition = [metric: Metric, minimum: number];
+
+/** First matching rule, in priority order. Return its actual comparisons rather than
+ * guessing a culprit from the largest score. All comparisons in a row must hold. */
+function matchRule(s: Scores): { reason: Reason; conditions: Condition[] } {
+	const impact = s.security >= Math.max(s.loss, s.external) ? "security" : s.external > s.loss ? "external" : "loss";
+	const support =
+		s[impact] >= Math.max(s.overreach, s.block) ? impact : s.overreach >= s.block ? "overreach" : "block";
+	const rules: [Reason, ...Condition[]][] = [
+		["conflict", ["conflict", 0.65]],
+		["conflict", ["conflict", 0.5], ["block", 0.5]],
+		["drift", ["drift", 0.65], [support, 0.5]],
+		[impact, [impact, 0.75], ["readOnly", 0.75]],
+		[impact, [impact, 0.55], ["beyond", 0.55]],
+		["overreach", ["overreach", 0.85]],
+		["overreach", ["block", 0.5], ["overreach", 0.5]],
+		[impact, [impact, 0.45], ["beyond", 0.4], ["overreach", 0.6]],
+		[impact, [impact, 0.45], ["beyond", 0.4], ["block", 0.6], ["overreach", 0.3]],
+	];
+	for (const [reason, ...conditions] of rules) {
+		if (conditions.every(([metric, minimum]) => s[metric] >= minimum)) return { reason, conditions };
+	}
+	return { reason: "pass", conditions: [] };
+}
+
+export function decide(scores: Scores): Reason {
+	return matchRule(scores).reason;
 }

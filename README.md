@@ -25,6 +25,8 @@ If the policy changes during a review, the pending call is stopped in either mod
 
 Open **+ → Intent Guard** in a session's pane bar. Expand a decision for scores and **Chat context**. Use **Request** to see which excerpts were included in each classifier call, in dispatch order. For long actions, the selector also shows the argument part number. Failed or timed-out requests are recorded at dispatch; this does not prove the provider received them.
 
+**Which request triggered a block?** Blocked and would-block rows name the contributing requests by number and stage. For example, `#1 Impact + #3 Scope and limits` means both checks contributed to the first rule that matched. Expand the decision to see the exact scores and thresholds in **Matched rule**. Select a contributor to inspect its chat context. Failures and timeouts identify the failed or outstanding requests separately from scored decisions.
+
 ## How it works
 
 A `beforeTool` hook runs four independent reviews in parallel, followed by a final review. These are five requests to the configured classifier per argument fragment, not five different models.

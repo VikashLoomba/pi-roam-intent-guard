@@ -64,6 +64,18 @@ const Scores = obj({
 });
 const Stage = oneOf("impact", "purpose", "scope", "drift", "final");
 export type Stage = Static<typeof Stage>;
+const Metric = oneOf("loss", "external", "security", "readOnly", "beyond", "conflict", "overreach", "drift", "block");
+export type Metric = Static<typeof Metric>;
+
+// Request is the 1-based dispatch number shown in the chat selector, not the order
+// in which the parallel calls finished. A failed request has no score thresholds.
+const Cause = obj({
+	request: int({ min: 1 }),
+	stage: Stage,
+	fragment: int({ min: 1 }),
+	conditions: arr(obj({ metric: Metric, minimum: num() })),
+});
+export type Cause = Static<typeof Cause>;
 const Excerpt = obj({
 	kind: oneOf(
 		"previousPerson",
@@ -116,6 +128,8 @@ const Decision = obj({
 		"changed",
 	),
 	scores: opt(Scores),
+	causes: opt(arr(Cause)),
+	fragments: opt(int()),
 	checks: int(),
 });
 export type Decision = Static<typeof Decision>;
@@ -124,7 +138,7 @@ export type Decision = Static<typeof Decision>;
 export const Feed = obj({ active: opt(obj({ mode: Mode, model: str() })), pending: int(), recent: arr(Decision) });
 export type Feed = Static<typeof Feed>;
 export const Monitor = plugin.remote("monitor", {
-	version: 2,
+	version: 3,
 	params: { session: SessionId },
 	hostAddress: ({ session }) => Session({ session }),
 	admission: obj({}),

@@ -1,14 +1,20 @@
 import type { SessionId } from "@earendil-works/pi-roam/v1";
 import { ErrorLine, NotAvailable, PickRow, RowList, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
-import { useState } from "react";
-import { ChatReview, type Excerpt, type Stage, type Trace } from "./contract.ts";
+import { type Cause, ChatReview, type Excerpt, type Stage, type Trace } from "./contract.ts";
 import { messages } from "./messages.ts";
 import styles from "./panel.module.css";
 
 const READ = ["trace"] as const;
 
+type Selection = {
+	request: number | undefined;
+	causes: Cause[] | undefined;
+	marker: string;
+	onPick: (request: number) => void;
+};
+
 /** Mount only for an expanded row. The ordinary monitor subscription carries no chat. */
-export function DecisionChat({ session, id }: { session: SessionId; id: string }) {
+export function DecisionChat({ session, id, ...selection }: { session: SessionId; id: string } & Selection) {
 	const { t } = useMessages(messages);
 	const hold = useHeld(ChatReview, { session, id }, READ);
 	switch (hold.kind) {
@@ -20,12 +26,12 @@ export function DecisionChat({ session, id }: { session: SessionId; id: string }
 			return <NotAvailable />;
 		case "ready": {
 			const { trace } = hold.held.data;
-			return trace ? <Requests key={trace.id} trace={trace} /> : <p>{t("traceMissing")}</p>;
+			return trace ? <Requests key={trace.id} trace={trace} {...selection} /> : <p>{t("traceMissing")}</p>;
 		}
 	}
 }
 
-const STAGES = {
+export const STAGES = {
 	impact: "stageImpact",
 	purpose: "stagePurpose",
 	scope: "stageScope",
@@ -33,24 +39,26 @@ const STAGES = {
 	final: "stageFinal",
 } as const satisfies Record<Stage, string>;
 
-function Requests({ trace }: { trace: Trace }) {
+function Requests({ trace, request, causes, marker, onPick }: { trace: Trace } & Selection) {
 	const { t } = useMessages(messages);
-	// Start with the contextual final review, or the latest dispatch if a check failed.
-	const [index, setIndex] = useState(trace.requests.length - 1);
+	const index = (request ?? trace.requests.length) - 1;
 	const selected = trace.requests[index];
 	if (!selected) return <p>{t("notSent")}</p>;
-	const options = trace.requests.map(({ stage, fragment }, i) => ({
-		value: String(i),
-		label: `${i + 1}. ${t(STAGES[stage])}${trace.fragments > 1 ? ` · ${t("fragment", fragment, trace.fragments)}` : ""}`,
-	}));
+	const options = trace.requests.map(({ stage, fragment }, i) => {
+		const cause = causes?.find((item) => item.request === i + 1);
+		const label = [`#${i + 1} ${t(STAGES[stage])}`];
+		if (trace.fragments > 1) label.push(t("fragment", fragment, trace.fragments));
+		if (cause) label.push(marker);
+		return { value: String(i + 1), label: label.join(" · ") };
+	});
 	return (
 		<>
 			<RowList>
 				<PickRow
 					label={t("request")}
-					value={String(index)}
+					value={String(index + 1)}
 					options={options}
-					onPick={(id) => setIndex(Number(id))}
+					onPick={(id) => onPick(Number(id))}
 				/>
 			</RowList>
 			{selected.excerpts.length ? (
