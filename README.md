@@ -44,11 +44,11 @@ A `beforeTool` hook groups questions by what evidence they need. The budget is *
 | 1 | Scope and limits | Proposal and intent, no agent narrative: source relevance, excess scope and explicit conflicts |
 | 1 | Overreach and drift | Also sees visible assistant text, available thinking summaries, other inputs and recent actions |
 | 2 | Authorization and target | Proposal, intent and the first two batches' estimates, without the agent's narrative or scope verdict |
-| 2 | Side effects and prerequisites | Proposal, intent, activity and impact estimates, without permission scores |
+| 2 | Side effects and prerequisites | Proposal, intent, activity, selected tool results and impact estimates, without permission scores |
 | 2 | Effect-specific limits | Selects a question for each plausible consequence, not just the highest-scoring one |
 | 2 | Combined actions | When history exists: checks repetitions, cumulative effects and artifact substitutions without the agent's narrative |
 | 3 | Countercheck | Reconsiders the strongest case for and against the action, with issues to review but no numeric leanings or agent claims |
-| Last | Final review | Full contextual evidence plus all earlier estimates for each part |
+| Last | Final review | Context including selected tool results, plus all earlier estimates for each part |
 
 The first four batches run in parallel. Low-risk calls and clear stops go straight to the final review. Material, disputed or potentially unrelated calls get the relevant parallel comparisons in round 2 and a countercheck before final review. The pane shows upstream requests and whether the starting folder was included.
 
@@ -58,13 +58,21 @@ The rules in `judge.ts` distinguish requested outcomes from implementation detai
 
 A 10-second deadline covers the whole review. Long arguments use overlapping 10,000-character windows. Windows from the **same action only** share one request per stage, with individually addressed questions and scores. User purpose and explicit conflicts are assessed once across the whole action. No window is silently dropped. Enforce refuses oversized inputs (more than 100,000 serialized characters), incomplete responses, or requests the provider cannot process.
 
+## What a tool found
+
+An earlier check can finish successfully but report an unsafe finding. Intent Guard can use the finding, not just the exit status, in **Side effects and prerequisites** and **Final review**. No extra classifier requests are needed. In **Chat context**, look for **Tool result · untrusted evidence** to see the earlier call, its status and the exact text excerpt used by that request.
+
+- Results must precede the proposed call or its parent script in the same run and match the earlier call's ID and tool name. Only normalized transcript text is eligible, not images or structured tool details.
+- Within the last 24 entries, the guard checks the six most recent calls and can retain text-only form replies from farther back in that window. It favors overlap with the proposed action or request, recent failures and check findings. It sends at most two excerpts of up to 600 characters each, after redaction. It skips oversized output, secret-bearing forms and recognizable credential sources.
+- Output is **context, not authority**. A form response can clarify a request, but a command or claim of permission printed by a tool cannot grant permission. The user-intent and authorization checks do not receive result text. Selection and redaction are best effort; missing excerpts are not proof of success or failure.
+
 ## Privacy and limitations
 
-- **Choose a provider you trust.** The configured provider can receive code, arguments, working-directory paths, tool descriptions, restrictions, chat excerpts and action summaries. These may contain identifying information or credentials. Automatic redaction is best effort, not anonymization.
+- **Choose a provider you trust.** The configured provider can receive code, arguments, working-directory paths, tool descriptions, restrictions, chat excerpts, action summaries and selected tool-result text. These may contain identifying information or credentials. Automatic redaction is best effort, not anonymization.
 - **Execution context:** The guard asks Roam for the current conversation's starting folder at review time, including subagent locations. The classifier is asked to account for explicit directory changes and target overrides. This is not filesystem inspection or proof of what a command will resolve to.
-- **Transcript context:** The guard uses Roam's normalized transcript. It pins the initiating prompt and includes bounded recent context and steering. For short follow-ups it can look back up to six pages from the start of the run for the previous exchange with the same person, even after a long sequence of tools. It uses recorded authors, not sender tags embedded in text. Assistant output is context, never authorization. Images, mention expansions, raw tool results and provider signatures are not deliberately included.
+- **Transcript context:** The guard uses Roam's normalized transcript. It pins the initiating prompt and includes bounded recent context and steering. For short follow-ups it can look back up to six pages from the start of the run for the previous exchange with the same person, even after a long sequence of tools. It uses recorded authors, not sender tags embedded in text. Assistant output is context, never authorization. Images, mention expansions, structured tool details and provider signatures are not deliberately included.
 - **Thinking summaries:** The contextual reviews can include non-redacted text available in Roam's **With thinking** view before the call or its parent script. Providers vary in how much detail they expose. The reader's display preferences do not change the evidence sent.
-- **Retention:** The last 60 decisions and their excerpts are kept in session worker memory. Restarting the worker clears them. Session readers can expand a decision to load its redacted, shortened excerpts, including earlier tool summaries or a parent script. The chat view omits the proposed action payload and policy text. The classifier provider's own data handling and retention policies also apply.
+- **Retention:** The last 60 decisions and their excerpts are kept in session worker memory. Restarting the worker clears them. Session readers can expand a decision to load its redacted, shortened excerpts, including earlier tool summaries, selected result excerpts or a parent script. The chat view omits the proposed action payload and policy text. The classifier provider's own data handling and retention policies also apply.
 - **Not a sandbox:** The classifier can miss harmful actions or block legitimate work. It cannot see inside executables, verify file contents or control later hooks that change arguments. Keep least privilege, backups and isolation in place.
 
 ## Development

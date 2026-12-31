@@ -7,7 +7,7 @@ function callFields({ id, name, arguments: args }: ToolCall) {
 }
 
 /** Project the same committed entry that Roam's transcript renders. Only normalized
- * roles and content blocks are used. No provider payloads, signatures or result bodies. */
+ * roles and content blocks are used. No provider payloads, signatures or tool details. */
 export function publicSummary(entry: EntryRecord, callId?: string) {
 	const message = entry.model?.[0];
 	if (message?.role === "user") {
@@ -19,7 +19,19 @@ export function publicSummary(entry: EntryRecord, callId?: string) {
 		return { role: message.role, source, text: contentText(said, "\n\n") } as const;
 	}
 	if (message?.role === "toolResult" && ToolResultEntry.is(entry)) {
-		return { role: message.role, id: message.toolCallId, status: message.isError ? "error" : "ok" } as const;
+		return {
+			role: message.role,
+			id: message.toolCallId,
+			tool: message.toolName,
+			status: message.isError ? "error" : "ok",
+			// Don't read images or structured details. Project visible text only
+			// after the caller has matched an eligible earlier tool call.
+			text: () => {
+				const blocks = message.content.filter((item) => item.type === "text");
+				if (blocks.reduce((n, block) => n + block.text.length + 2, 0) > 100_000) return "";
+				return contentText(blocks, "\n\n");
+			},
+		} as const;
 	}
 	if (message?.role !== "assistant" || !AssistantEntry.is(entry)) return undefined;
 

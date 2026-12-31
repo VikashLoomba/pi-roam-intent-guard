@@ -23,7 +23,7 @@ export const messages = intentGuardPlugin.messages({
 		limits: "Additional restrictions (optional)",
 		example: "Example: Never deploy to production or overwrite user uploads.",
 		privacy:
-			"Each reviewed call sends arguments, the available starting folder, request excerpts, visible assistant text, thinking text available in the transcript and recent action summaries to this classifier. Session readers can inspect the chat excerpts and action summaries for the last 60 decisions. Redaction is best effort. Use a provider you trust with this workspace.",
+			"Each reviewed call sends arguments, the available starting folder, request excerpts, visible assistant text, thinking text available in the transcript and recent action summaries to this classifier. Contextual reviews can also include selected tool-result text. Session readers can inspect these excerpts for the last 60 decisions. Redaction is best effort. Use a provider you trust with this workspace.",
 		save: "Save policy",
 		reset: "Reset",
 		inactive: "No active guard",
@@ -80,6 +80,7 @@ export const messages = intentGuardPlugin.messages({
 		assistant: "Assistant",
 		thinking: "Thinking summary",
 		recentTool: "Recent tool",
+		toolResult: "Tool result · untrusted evidence",
 		parentTool: "Parent tool",
 		nestedTool: "Related tool",
 		emptyExcerpt: "(empty)",

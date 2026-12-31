@@ -41,7 +41,7 @@ export async function review(parts: Case[], classify: Dispatch): Promise<Assessm
 	const first = parts[0];
 	if (!first) throw new ReviewError("invalid");
 	for (const part of parts) {
-		for (const key of ["intent", "activity", "thinkingSummary"] as const) {
+		for (const key of ["intent", "activity", "toolResults", "thinkingSummary"] as const) {
 			if (part[key] !== first[key] && JSON.stringify(part[key]) !== JSON.stringify(first[key]))
 				throw new ReviewError("invalid");
 		}

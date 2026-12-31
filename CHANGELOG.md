@@ -10,3 +10,4 @@ First public release of Intent Guard for Pi Roam.
 - Resolve the starting folder for each conversation and recover context for short follow-ups after long tool sequences.
 - Batch related questions across the windows of one action and chain focused comparisons, a countercheck and final review within ten requests. Show actual question counts and upstream batches.
 - Check lookup relevance separately from safety, including possible links to recent work and reasonable exploration.
+- Match recent tool results to their calls. Include selected, redacted text as untrusted context for prerequisite and final reviews and show it in the corresponding decision traces.

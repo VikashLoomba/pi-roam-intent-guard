@@ -20,6 +20,8 @@ export type Case = {
 	proposal: JsonObject;
 	intent: JsonObject;
 	activity: JsonObject;
+	/** Only selected, redacted excerpts, kept out of the intent and authority checks. */
+	toolResults?: JsonObject[];
 	/** Optional transcript excerpt for drift and final review only. */
 	thinkingSummary?: string;
 };
@@ -116,8 +118,10 @@ function issues(part: Part): JsonObject {
 
 /** One decision graph per action, even for many overlapping argument parts. */
 export async function judge(context: Case, dispatch: Dispatch, proposals = [context.proposal]) {
-	const { intent, activity, thinkingSummary } = context;
+	const { intent, activity, thinkingSummary, toolResults } = context;
 	const contextual = { intent, activity, ...(thinkingSummary ? { thinkingSummary } : {}) };
+	// Only two batches need evidence of what a previous action actually found.
+	const observations: JsonObject = toolResults?.length ? { untrustedToolResults: toolResults } : {};
 	const { ask, parts, stages } = batches(proposals, dispatch);
 	await Promise.all([
 		ask("impact", {}, effects),
@@ -138,7 +142,7 @@ export async function judge(context: Case, dispatch: Dispatch, proposals = [cont
 			ask("authority", { intent }, authority, selected, ["impact", "purpose"], (part) => ({
 				estimates: subset(part, effects, purpose),
 			})),
-			ask("bounds", { intent, activity }, bounds, selected, ["impact"], (part) => ({
+			ask("bounds", { intent, activity, ...observations }, bounds, selected, ["impact"], (part) => ({
 				estimates: subset(part, effects),
 			})),
 			ask("consequences", { intent }, followUps, selected, ["impact"]),
@@ -157,7 +161,9 @@ export async function judge(context: Case, dispatch: Dispatch, proposals = [cont
 			issues,
 		);
 	}
-	await ask("final", contextual, referee, parts, stages(), ({ scores }) => ({ estimates: { ...scores } }));
+	await ask("final", { ...contextual, ...observations }, referee, parts, stages(), ({ scores }) => ({
+		estimates: { ...scores },
+	}));
 	const verdicts = parts.map(({ number: fragment, scores: raw }) => {
 		// All required batches completed and each individual answer was validated.
 		const scores = raw as Scores;

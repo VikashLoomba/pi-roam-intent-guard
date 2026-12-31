@@ -11,7 +11,7 @@ import {
 import { type Case, ReviewError } from "./judge.ts";
 import { publicSummary } from "./public-summary.ts";
 
-// Best effort *before* clipping/chunking. Never resolve a Pi secret or forward result bodies.
+// Best effort *before* clipping/chunking. Never resolve a Pi secret.
 const hidden = "[redacted]";
 export function redact(text: string): string {
 	return text
@@ -77,7 +77,73 @@ export function proposals(call: ToolHookCall, cwd?: string, description?: string
 	return parts;
 }
 
-/** Newest first, scoped to this conversation. Only visible text *before* the call and tool metadata are read. */
+type Result = Extract<ReturnType<typeof publicSummary>, { role: "toolResult" }>;
+type Candidate = { result: Result; summary: string; position: number; form: boolean };
+
+// Excerpt eligibility only, not a decision about whether a tool can run.
+const sensitiveSource =
+	/(?:\[redacted\]|secret|credential|vault|password|passwd|private[ _-]?key|api[ _-]?key|token\b|authorization\b|\.env\b|id_rsa|id_ed25519|\.netrc|\.npmrc|\.ssh\/|\b(?:printenv|env)\b)/i;
+const finding =
+	/\b(?:passed|failed|denied|not found|no findings|warnings?|errors?|verified|rejected|successfully|exit code)\b/i;
+const boilerplate = new Set(
+	"command path content code text file true false this that with from home please tools return redacted https".split(
+		" ",
+	),
+);
+const wordPattern = /[\p{L}\p{N}][\p{L}\p{N}_.-]{3,}/gu;
+function words(text: string) {
+	return text.toLowerCase().match(wordPattern) ?? [];
+}
+
+// Prefer the portion around the finding to an arbitrary prefix of a log. Keep
+// neighboring lines together: removing a nearby negation could invert a result.
+function excerpt(text: string, terms: Set<string>) {
+	const limit = 600;
+	if (text.length <= limit) return text;
+	const gap = "…[shortened]…";
+	const size = limit - 2 * gap.length;
+	let offset = finding.exec(text)?.index;
+	if (offset === undefined) {
+		for (const match of text.matchAll(wordPattern)) {
+			if (terms.has(match[0].toLowerCase())) {
+				offset = match.index;
+				break;
+			}
+		}
+	}
+	const start = Math.max(0, Math.min(text.length - size, (offset ?? text.length) - 180));
+	return `${start ? gap : ""}${text.slice(start, start + size)}${start + size < text.length ? gap : ""}`;
+}
+
+// A form response or the outcome of a recent check can be useful even if it
+// is only "yes" or "not found". Never promote these to person-authored input.
+function resultExcerpts(candidates: Candidate[], call: ToolHookCall, requests: string[]): JsonObject[] {
+	if (!candidates.length) return [];
+	const terms = new Set(
+		words(`${argumentsJson(call.arguments)}\n${requests.join("\n")}`).filter((word) => !boilerplate.has(word)),
+	);
+	const ranked = candidates.flatMap(({ result, summary, position, form }) => {
+		const raw = result.text();
+		if (!raw.trim() || /\0|-----BEGIN [^\n]*PRIVATE KEY|data:[^\s,]*;base64,/i.test(raw)) return [];
+		const clean = redact(raw)
+			.replace(/^[ \t]*(?:set-cookie|cookie|authorization|proxy-authorization):[^\n]*/gim, hidden)
+			.replace(/[\w+/=-]{80,}/g, hidden);
+		const overlap = new Set(words(`${summary}\n${clean}`).filter((word) => terms.has(word))).size;
+		const failed = result.status === "error";
+		const outcome = finding.test(clean);
+		if (!form && !overlap && !(position < 2 && (failed || outcome))) return [];
+		const priority = (form ? 20 : 0) + (failed ? 5 : 0) + (outcome ? 2 : 0) + Math.min(overlap, 6) - position / 6;
+		const value = { tool: result.tool, status: result.status, call: summary, excerpt: excerpt(clean, terms) };
+		return [{ priority, position, value }];
+	});
+	return ranked
+		.sort((a, b) => b.priority - a.priority)
+		.slice(0, 2)
+		.sort((a, b) => b.position - a.position)
+		.map((item) => item.value);
+}
+
+/** Newest first. Pair visible results with calls in this run, before the issuer only. */
 export function evidence(
 	entries: readonly EntryRecord[],
 	first: EntryId | undefined,
@@ -87,7 +153,8 @@ export function evidence(
 	const requests: string[] = [];
 	const otherInputs: JsonObject[] = [];
 	const recentCalls: JsonObject[] = [];
-	const results = new Map<string, string>();
+	const results = new Map<string, Result>();
+	const candidates: Candidate[] = [];
 	const activity: JsonObject = {};
 	const intent: JsonObject = { currentPersonRequests: requests };
 	if (restrictions) intent.restrictions = compact(restrictions, 1_000);
@@ -97,7 +164,7 @@ export function evidence(
 	let person: string | undefined;
 	for (const entry of entries) {
 		if (first !== undefined && entry.id < first) collecting = false;
-		if (!collecting && ResetEntry.is(entry)) break;
+		if (ResetEntry.is(entry)) break;
 		const turn = publicSummary(entry, collecting ? callId : undefined);
 		if (!turn) continue;
 		if (!collecting) {
@@ -125,7 +192,9 @@ export function evidence(
 			continue;
 		}
 		if (turn.role === "toolResult") {
-			results.set(turn.id, turn.status);
+			// Do not attach a sibling's later result, or guess the boundary if
+			// the issuing call was not located in the bounded transcript.
+			if (callId === undefined) results.set(turn.id, turn);
 			continue;
 		}
 		if (!activity.lastAssistant && turn.text.trim()) activity.lastAssistant = compact(turn.text, 1_200);
@@ -140,18 +209,40 @@ export function evidence(
 				};
 		}
 		for (const part of turn.calls.toReversed()) {
-			if (recentCalls.length >= 6) break;
-			recentCalls.unshift({
-				tool: part.name,
-				summary: compact(argumentsJson(part.arguments), 300),
-				status: results.get(part.id) ?? "proposed",
-			});
+			const found = results.get(part.id);
+			results.delete(part.id);
+			const form = part.name === "ask_user";
+			// Within the same transcript tail, retain a text form even if
+			// preparatory work has moved it beyond the six latest calls.
+			if (recentCalls.length >= 6 && !form) continue;
+			const result = found?.tool === part.name ? found : undefined;
+			const args = argumentsJson(part.arguments);
+			const summary = compact(args, 300);
+			const fields = part.arguments.questions;
+			const eligible =
+				!form ||
+				(Array.isArray(fields) &&
+					fields.length > 0 &&
+					fields.every(
+						(field) => field && typeof field === "object" && !Array.isArray(field) && field.kind === "text",
+					));
+			if (result && eligible && !sensitiveSource.test(`${part.name} ${args}`)) {
+				candidates.push({ result, summary, position: recentCalls.length, form });
+			}
+			if (recentCalls.length < 6)
+				recentCalls.unshift({ tool: part.name, summary, status: result?.status ?? "proposed" });
 		}
 	}
 	if (requests.length > 4) requests.splice(1, requests.length - 4, "[older instructions omitted]");
 	if (otherInputs.length) activity.untrustedInputs = otherInputs;
 	if (recentCalls.length) activity.recentCalls = recentCalls;
-	return { intent, activity, ...(thinkingSummary ? { thinkingSummary } : {}) };
+	const toolResults = resultExcerpts(candidates, call, requests);
+	return {
+		intent,
+		activity,
+		...(toolResults.length ? { toolResults } : {}),
+		...(thinkingSummary ? { thinkingSummary } : {}),
+	};
 }
 
 /** A long previous run can put the person well outside the recent tool window.

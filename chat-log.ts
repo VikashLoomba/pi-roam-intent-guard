@@ -49,6 +49,12 @@ export class ChatLog {
 		if (Array.isArray(activity.recentCalls))
 			for (const call of activity.recentCalls)
 				if (object(call)) add("recentTool", call.summary, call.tool, call.status);
+		if (Array.isArray(state.untrustedToolResults)) {
+			for (const result of state.untrustedToolResults) {
+				if (object(result) && typeof result.call === "string" && typeof result.excerpt === "string")
+					add("toolResult", `${result.call}\n${result.excerpt}`, result.tool, result.status);
+			}
+		}
 		const parent = activity.parentCall;
 		if (object(parent)) add("parentTool", parent.summary, parent.tool);
 		if (Array.isArray(activity.nestedCalls))

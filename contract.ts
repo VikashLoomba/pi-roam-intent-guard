@@ -187,6 +187,7 @@ const Excerpt = obj({
 		"assistant",
 		"thinking",
 		"recentTool",
+		"toolResult",
 		"parentTool",
 		"nestedTool",
 	),
@@ -268,8 +269,8 @@ export const Monitor = plugin.remote("monitor", {
 
 // Held only while its decision is open. Session Read, just like the transcript itself.
 export const ChatReview = plugin.remote("chat-review", {
-	// One request can now cover multiple parts of the same call.
-	version: 3,
+	// Includes labeled excerpts from selected tool results.
+	version: 4,
 	params: { session: SessionId, id: str({ min: 1, max: 64 }) },
 	hostAddress: ({ session }) => Session({ session }),
 	admission: obj({}),

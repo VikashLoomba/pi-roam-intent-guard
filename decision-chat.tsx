@@ -155,6 +155,7 @@ const LABELS = {
 	assistant: "assistant",
 	thinking: "thinking",
 	recentTool: "recentTool",
+	toolResult: "toolResult",
 	parentTool: "parentTool",
 	nestedTool: "nestedTool",
 } as const satisfies Record<Excerpt["kind"], string>;
